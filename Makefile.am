@@ -15,4 +15,4 @@ endif
 
 SUBDIRS = client_lib $(BUILDDIRS) doc
 
-EXTRA_DIST = Changelog INSTALL README ToDo contrib
+EXTRA_DIST = Changelog INSTALL README ToDo contrib test
