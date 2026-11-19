@@ -236,7 +236,10 @@ void *EIBnetServerForward( void *arg )
                     }
                     
                     // if there is no active connection in this slot or it loops back to our client, mark as sent
-                    if( eibcon[loop].channelid == 0 || eibcon[loop].loopback == loopbackOn ) {
+                    // device management connections (CRI 02 03) never get TUNNELLING_REQUESTs (KNX 03.08.03); their
+                    // outbound sequence counter belongs to DEVICE_CONFIGURATION_REQUESTs only (2.0.7)
+                    if( eibcon[loop].channelid == 0 || eibcon[loop].loopback == loopbackOn ||
+                        eibcon[loop].connectiontype == DEVICE_MGMT_CONNECTION ) {
                         pQueue->pending_eibnet &= ~(1 << loop);
                         // logDebug( THIS_MODULE, "Do not send to connection %d", eibcon[loop].connectionid );
                     } else if( pending & 0x01 ) {
