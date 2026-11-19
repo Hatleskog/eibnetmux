@@ -83,6 +83,9 @@ void eibNetClearConnection( EIBNETIP_CONNECTION *conn, int init )
     conn->status               = E_NO_ERROR;
     conn->knxaddress           = 0;
     memset( &conn->hpai, 0, sizeof( EIBNETIP_HPAI ));
+    memset( &conn->hpaiControl, 0, sizeof( EIBNETIP_HPAI ));
+    conn->connectSrcIp         = 0;
+    conn->connectSrcPort       = 0;
     conn->loopback             = loopbackUndefined;
     conn->nextsend.tv_sec      = 0;
     conn->nextsend.tv_usec     = 0;

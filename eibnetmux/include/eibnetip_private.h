@@ -168,6 +168,9 @@ typedef struct {
     pth_mutex_t     *mtxResponse;
     uint32_t        statsPacketsReceived;   // number of packets received on this connection
     uint32_t        statsPacketsSent;       // number of packets sent to this connection
+    EIBNETIP_HPAI   hpaiControl;            // server: control endpoint of connected client (2.0.8)
+    uint32_t        connectSrcIp;           // server: UDP source address of the CONNECT_REQUEST (network order, 2.0.8)
+    uint16_t        connectSrcPort;         // server: UDP source port of the CONNECT_REQUEST (network order, 2.0.8)
 } EIBNETIP_CONNECTION;
 
 typedef struct _EIBNETIP_QUEUE {
@@ -236,5 +239,7 @@ extern int                     sock_eibclient_control;
 extern int                     sock_eibclient_data;
 extern int                     sock_eibserver;
 extern int                     eibnetNATRequest;
+extern uint32_t                eibnetSrcIp;
+extern uint16_t                eibnetSrcPort;
 
 #endif /*EIBNETIP_H_*/

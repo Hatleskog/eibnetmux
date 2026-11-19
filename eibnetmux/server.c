@@ -59,6 +59,8 @@ EIBNETIP_CONNECTION      eibcon[EIBNETIP_MAXCONNECTIONS +1];        // saves all
                                                                     //   0:   unused (was: eibnet/ip client connecting to remote server)
                                                                     //   1-x: eibnet/ip server
 int                      eibnetNATRequest = 0;                      // current datagram used NAT mode (route-back HPAI)
+uint32_t                 eibnetSrcIp = 0;                           // UDP source address of the current datagram (network order)
+uint16_t                 eibnetSrcPort = 0;                         // UDP source port of the current datagram (network order)
 
 
 /*
@@ -428,6 +430,8 @@ static void routeBack( uint8_t *buf, int len, struct sockaddr_in *client )
     uint16_t    servicetype;
 
     eibnetNATRequest = 0;           // reset for every datagram
+    eibnetSrcIp      = client->sin_addr.s_addr;     // sender, used to check the channel owner (2.0.8)
+    eibnetSrcPort    = client->sin_port;
     if( len < 6 + (int)sizeof( EIBNETIP_HPAI ) || buf[0] != HEADER_SIZE_10 ) {
         return;
     }

@@ -70,6 +70,7 @@ static void     handleDisconnectResponse( void *system, uint8_t *rcvdata, uint16
 
 // helper functions
 static uint8_t  checkConnection( void *system, EIBNETIP_CONNECTION *connection, EIBNETIP_COMMON_CONNECTION_HEADER *head );
+static int      fromChannelOwner( void *system, EIBNETIP_CONNECTION *conn, const char *what );
 static uint8_t  checkAcknowledgement( void *system, EIBNETIP_CONNECTION *connection, EIBNETIP_COMMON_CONNECTION_HEADER *conn_head );
 static void     PrepareDeviceInformationDIB( EIBNETIP_DEVINF_DIB *dib, uint32_t my_ip );
 static EIBNETIP_SUPPFAM_DIB *PrepareSupportedServicesDIB( void *system );
@@ -225,6 +226,9 @@ static void handleDeviceManagement( void *system, uint8_t *rcvdata, uint16_t rcv
 
     // server side (ETS/Calimero device management connection): own handling, see mgmtServerRequest()
     if( system == EIBNETIP_SERVER ) {
+        if( conn->channelid != 0 && !fromChannelOwner( system, conn, "Device management frame" )) {
+            return;             // not from the client that owns this channel: discard (2.0.8)
+        }
         if( req_head->servicetype == DEVICE_CONFIGURATION_REQUEST ) {
             mgmtServerRequest( system, connid, rcvdata, rcvdatalen );
             return;
@@ -303,6 +307,12 @@ static int handleTunneling( void *system, uint8_t *rcvdata, uint16_t rcvdatalen,
             return( -1 );       // abort
         }
         conn = &clientcon[connid];
+    }
+
+    // server: frames for an existing channel must come from the client that owns it (KNXnet/IP 03.08.04);
+    // others are discarded without acknowledgement (2.0.8). Unknown channels: unchanged (see checkConnection)
+    if( system == EIBNETIP_SERVER && conn->channelid != 0 && !fromChannelOwner( system, conn, "Tunnelling frame" )) {
+        return( 0 );
     }
 
     switch( req_head->servicetype ) {
@@ -485,6 +495,30 @@ static int handleTunneling( void *system, uint8_t *rcvdata, uint16_t rcvdatalen,
     return( 0 );
 }
 
+
+/**
+ * server (2.0.8): does the current datagram come from the client that owns this channel?
+ * The sender is the UDP source of the datagram (eibnetSrcIp/Port, set by the server receiver). It must be
+ * one of the owner's own endpoints: its address is the owner's control or data endpoint address or the
+ * source address of its CONNECT_REQUEST, and its port is the owner's control or data endpoint port or the
+ * source port of its CONNECT_REQUEST. In NAT mode the stored endpoints are the routed-back source
+ * addresses. Without this, a client that still heartbeats a channel id from an earlier eibnetmux run
+ * (e.g. openHAB after an eibnetmux restart) was answered E_NO_ERROR on another client's channel.
+ **/
+static int fromChannelOwner( void *system, EIBNETIP_CONNECTION *conn, const char *what )
+{
+    char    ip_text[BUFSIZE_IPADDR];
+    char    ip_text2[BUFSIZE_IPADDR];
+
+    if( conn->channelid != 0 &&
+        (eibnetSrcIp   == conn->hpaiControl.ip   || eibnetSrcIp   == conn->hpai.ip   || eibnetSrcIp   == conn->connectSrcIp) &&
+        (eibnetSrcPort == conn->hpaiControl.port || eibnetSrcPort == conn->hpai.port || eibnetSrcPort == conn->connectSrcPort) ) {
+        return( 1 );
+    }
+    logDebug( system, "%s for channel %d from %s:%d rejected - channel belongs to %s:%d", what, conn->channelid,
+              ip_addr( eibnetSrcIp, ip_text ), ntohs( eibnetSrcPort ), ip_addr( conn->hpaiControl.ip, ip_text2 ), ntohs( conn->hpaiControl.port ));
+    return( 0 );
+}
 
 /**
  * checks connection header
@@ -971,6 +1005,9 @@ static void handleConnectRequest( void *system, uint8_t *rcvdata, uint16_t rcvda
         eibcon[channelid].lastHeartBeat         = time( NULL );
         eibcon[channelid].status                = E_NO_ERROR;
         memcpy( &eibcon[channelid].hpai, hpai_data, sizeof( EIBNETIP_HPAI ));
+        memcpy( &eibcon[channelid].hpaiControl, hpai_control, sizeof( EIBNETIP_HPAI ));
+        eibcon[channelid].connectSrcIp          = eibnetSrcIp;
+        eibcon[channelid].connectSrcPort        = eibnetSrcPort;
         eibcon[channelid].knxaddress            = clientcon[0].knxaddress;
         eibcon[channelid].ipSource              = response->dataendpoint.ip;
         eibcon[channelid].ipPort                = response->dataendpoint.port;
@@ -1094,6 +1131,8 @@ static void handleConnectionstateRequest( void *system, uint8_t *rcvdata, uint16
     // no active data connection with this channelid
     if( conn->channelid == 0 ) {
             response[1] = E_CONNECTION_ID;
+    } else if( system == EIBNETIP_SERVER && !fromChannelOwner( system, conn, "ConnectionstateRequest" )) {
+            response[1] = E_CONNECTION_ID;          // channel belongs to another client (2.0.8)
     } else {
         // get status of data connection
         response[1] = conn->status;
@@ -1160,6 +1199,13 @@ static void handleDisconnectRequest( void *system, uint8_t *rcvdata, uint16_t rc
             return;
         }
         conn = &clientcon[connid];
+    }
+
+    // server: only the client that owns the channel may close it (2.0.8)
+    if( system == EIBNETIP_SERVER && conn->channelid != 0 && !fromChannelOwner( system, conn, "DisconnectRequest" )) {
+        response[1] = E_CONNECTION_ID;
+        eibNetIpSendControl( system, NULL, hpai_control, DISCONNECT_RESPONSE, (uint8_t *) &response, 2 );
+        return;
     }
 
     // close channel
