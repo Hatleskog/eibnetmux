@@ -58,6 +58,7 @@ pth_mutex_t              mtxQueueServer;                            // correspon
 EIBNETIP_CONNECTION      eibcon[EIBNETIP_MAXCONNECTIONS +1];        // saves all active connections
                                                                     //   0:   unused (was: eibnet/ip client connecting to remote server)
                                                                     //   1-x: eibnet/ip server
+int                      eibnetNATRequest = 0;                      // current datagram used NAT mode (route-back HPAI)
 
 
 /*
@@ -395,17 +396,17 @@ char *EIBnetServerStatus( void )
  * so all later code (responses, connection table, data endpoint, own source address) works
  * with the real endpoint. HPAIs with real addresses are not touched.
  */
-static void routeBackHPAI( uint8_t *hpai, uint8_t *end, struct sockaddr_in *client, const char *what )
+static int routeBackHPAI( uint8_t *hpai, uint8_t *end, struct sockaddr_in *client, const char *what )
 {
     EIBNETIP_HPAI   tmp;
     char            ip_text[BUFSIZE_IPADDR];
 
     if( hpai + sizeof( EIBNETIP_HPAI ) > end || hpai[0] != sizeof( EIBNETIP_HPAI )) {
-        return;
+        return( 0 );
     }
     memcpy( &tmp, hpai, sizeof( EIBNETIP_HPAI ));       // packed & unaligned in the buffer
     if( tmp.ip != 0 && tmp.port != 0 ) {
-        return;
+        return( 0 );
     }
     if( tmp.ip == 0 ) {
         tmp.ip = client->sin_addr.s_addr;
@@ -415,6 +416,7 @@ static void routeBackHPAI( uint8_t *hpai, uint8_t *end, struct sockaddr_in *clie
     }
     memcpy( hpai, &tmp, sizeof( EIBNETIP_HPAI ));
     logDebug( THIS_MODULE, "NAT mode: %s endpoint routed back to %s:%d", what, ip_addr( tmp.ip, ip_text ), ntohs( tmp.port ));
+    return( 1 );
 }
 
 static void routeBack( uint8_t *buf, int len, struct sockaddr_in *client )
@@ -422,6 +424,7 @@ static void routeBack( uint8_t *buf, int len, struct sockaddr_in *client )
     uint8_t     *end = buf + len;
     uint16_t    servicetype;
 
+    eibnetNATRequest = 0;           // reset for every datagram
     if( len < 6 + (int)sizeof( EIBNETIP_HPAI ) || buf[0] != HEADER_SIZE_10 ) {
         return;
     }
@@ -432,8 +435,9 @@ static void routeBack( uint8_t *buf, int len, struct sockaddr_in *client )
             routeBackHPAI( &buf[6], end, client, "control" );
             break;
         case CONNECT_REQUEST:
-            routeBackHPAI( &buf[6], end, client, "control" );
-            routeBackHPAI( &buf[6 + buf[6]], end, client, "data" );
+            // NAT mode: the connect response then carries a route-back data endpoint (0.0.0.0:0), like KNX IP interfaces do
+            eibnetNATRequest  = routeBackHPAI( &buf[6], end, client, "control" );
+            eibnetNATRequest |= routeBackHPAI( &buf[6 + buf[6]], end, client, "data" );
             break;
         case CONNECTIONSTATE_REQUEST:
         case DISCONNECT_REQUEST:

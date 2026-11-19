@@ -235,5 +235,6 @@ extern EIBNETIP_CONNECTION     clientcon[];
 extern int                     sock_eibclient_control;
 extern int                     sock_eibclient_data;
 extern int                     sock_eibserver;
+extern int                     eibnetNATRequest;
 
 #endif /*EIBNETIP_H_*/

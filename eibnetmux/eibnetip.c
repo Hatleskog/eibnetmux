@@ -970,6 +970,15 @@ static void handleConnectRequest( void *system, uint8_t *rcvdata, uint16_t rcvda
         logDebug( system, "Connection established with %s:%d", ip_addr( eibcon[channelid].hpai.ip, ip_text ), ntohs( eibcon[channelid].hpai.port ));
     }
     
+    // NAT mode (request had route-back HPAIs): answer with a route-back data endpoint 0.0.0.0:0,
+    // as KNX IP interfaces do; the client then keeps sending to the address it used for the request.
+    // eibcon[channelid].ipSource/ipPort above keep the real address.
+    if( eibnetNATRequest ) {
+        logDebug( system, "NAT mode: answering with route-back data endpoint" );
+        response->dataendpoint.ip   = 0;
+        response->dataendpoint.port = 0;
+    }
+
     // send response frame
     eibNetIpSendControl( system, NULL, hpai_control, CONNECT_RESPONSE, (uint8_t *) response, sizeof( EIBNETIP_CONNECT_RESPONSE ) + tmp );
     
