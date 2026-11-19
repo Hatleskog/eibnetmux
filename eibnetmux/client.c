@@ -484,7 +484,7 @@ void *EIBnetTunnelForward( void *arg )
                         if( blocked & ((clientmask_t)1 << loop) ) {
                             // older request outstanding - wait
                         } else if( clientcon[loop].nextsend.tv_sec != 0 ) {
-                            if( config.strict_eibnet ) blocked |= ((clientmask_t)1 << loop);
+                            blocked |= ((clientmask_t)1 << loop);
                         } else {
                             // only forward requests not marked for later resending
                             if( clientcon[loop].counter >= MAX_RESENDS ) {
@@ -509,7 +509,7 @@ void *EIBnetTunnelForward( void *arg )
                                 }
                                 logDebug( THIS_MODULE, "Setting resend=%d.%03d", resend.tv_sec, resend.tv_usec );
                                 clientcon[loop].counter++;
-                                if( config.strict_eibnet ) blocked |= ((clientmask_t)1 << loop);
+                                blocked |= ((clientmask_t)1 << loop);
                             }
                         }
                     }

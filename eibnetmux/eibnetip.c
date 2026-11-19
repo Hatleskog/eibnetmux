@@ -320,7 +320,7 @@ static int handleTunneling( void *system, uint8_t *rcvdata, uint16_t rcvdatalen,
             logDebug( system, "Tunneling request" );
 
             // check health and consistency of connection
-            // with --strict_eibnet (KNXnet/IP tunnelling sequence counter rules):
+            // KNXnet/IP tunnelling sequence counter rules (always since 2.0.11):
             // - repeated frame (our ack got lost): acknowledge again, but do not forward it a second time
             // - wrong channel or out-of-sequence frame: discard without acknowledgement
             ret_head.status = checkConnection( system, conn, conn_head );
@@ -334,16 +334,7 @@ static int handleTunneling( void *system, uint8_t *rcvdata, uint16_t rcvdatalen,
                 return( 0 );
             }
             if( ret_head.status != E_NO_ERROR ) {
-                if( config.strict_eibnet ) {
-                    return( -1 );
-                }
-                // 2.0.3 behaviour: return nack unless connection has been killed
-                if( conn->hpai.hostprotocol != 0 ) {
-                    ret_head.structlength    = sizeof( EIBNETIP_COMMON_CONNECTION_HEADER );
-                    ret_head.channelid       = conn_head->channelid;
-                    ret_head.sequencecounter = conn_head->sequencecounter;
-                    eibNetIpSendData( system, NULL, &conn->hpai, TUNNELLING_ACK, (uint8_t *) &ret_head, sizeof( EIBNETIP_COMMON_CONNECTION_HEADER ));
-                }
+                return( -1 );
             }
             
             // check if we can forward request
@@ -565,10 +556,8 @@ static uint8_t checkConnection( void *system, EIBNETIP_CONNECTION *connection, E
     } else if( head->sequencecounter == (uint8_t)(connection->sequencecounter_rcv -1) ) {
         // client missed our ack and resent request
         // resend our reply (with same sequence number), but do not process the request again
-        if( config.strict_eibnet ) {
-            logDebug( system, "Repeated sequence counter: 0x%02x", head->sequencecounter );
-            return CHECK_DUPLICATE;
-        }
+        logDebug( system, "Repeated sequence counter: 0x%02x", head->sequencecounter );
+        return CHECK_DUPLICATE;
     } else {
         // out of sequence
         logDebug( system, "Bad sequence counter: 0x%02x, expected: 0x%02x", head->sequencecounter, connection->sequencecounter_rcv );

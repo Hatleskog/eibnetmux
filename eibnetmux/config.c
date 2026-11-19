@@ -50,8 +50,10 @@
  * -S --security=file                   file with security restrictions default: -
  * -A --address=ip-address              fixed IP address to use         default: -
  * -T --testmode                        run in testmode without connection to bus, looping back to myself
- * -X --strict_eibnet                   strict KNXnet/IP frame order and sequence counter handling
- *                                                                      default: no
+ *
+ * KNXnet/IP frame order and sequence counter handling is always strict (2.0.11; -X/--strict_eibnet removed):
+ * one unacknowledged frame per connection, in order; repeated frames acknowledged but not forwarded twice;
+ * out-of-sequence frames discarded
  */
 
 #include "config.h"
@@ -144,7 +146,6 @@ static struct option option_list[] = {
     { "address",    1, NULL, 'A' },
     { "maxsocketclients", 1, NULL, 'c' },
     { "dump",       0, NULL, 'Q' },
-    { "strict_eibnet", 0, NULL, 'X' },
     { 0, 0, 0, 0 },                         // must be last entry, marks end of array
 };
 
@@ -205,10 +206,6 @@ void Usage( char *progname )
                      "  -S --security=file                   file with security restrictions default: -\n"
                      "  -A --address=ip-address              fixed IP address to use         default: -\n"
                      "  -T --testmode                        run in testmode                 default: no\n"
-                     "  -X --strict_eibnet                   strict KNXnet/IP frame order    default: no\n"
-                     "                                       (one unacknowledged frame per connection, in order;\n"
-                     "                                        repeated frames acked but not forwarded twice,\n"
-                     "                                        out-of-sequence frames discarded)\n"
                      "\n", basename( progname ));
 }
 
@@ -231,7 +228,6 @@ int ConfigLoad( int argc, char **argv )
     config.tunnelmode         = 0;
     config.servers            = 0;
     config.daemon             = false;
-    config.strict_eibnet      = false;
     config.log_level          = 0;
     config.log_dest           = strdup( "file:/var/log/eibnetmux.log" );
     config.ring_size          = 32;
@@ -265,7 +261,7 @@ int ConfigLoad( int argc, char **argv )
     
     
     opterr = 0;
-    while( ( c = getopt_long( argc, argv, "Vs::t::u::e::p:di:g:l:L:r:R:c:S:A:QX", option_list, NULL )) != -1 ) {
+    while( ( c = getopt_long( argc, argv, "Vs::t::u::e::p:di:g:l:L:r:R:c:S:A:Q", option_list, NULL )) != -1 ) {
         switch( c ) {
             case 'V':
                 printf( "eibnetmux version %s", VERSION );
@@ -306,9 +302,6 @@ int ConfigLoad( int argc, char **argv )
                 break;
             case 'd':
                 config.daemon = true;
-                break;
-            case 'X':
-                config.strict_eibnet = true;
                 break;
             case 'p':
                 if( config.pidfile != NULL ) free( config.pidfile );
