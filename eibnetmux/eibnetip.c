@@ -51,6 +51,8 @@
 /*
  * local function declarations
  */
+#define CHECK_DUPLICATE     0xFF        // internal result of checkConnection(): repeated request
+
 // handlers for various eibnet/ip layers
 static void     handleCore( void *system, uint8_t *rcvdata, uint16_t rcvdatalen, eSecAddrType secType );
 static void     handleDeviceManagement( void *system, uint8_t *rcvdata, uint16_t rcvdatalen, eSecAddrType secType );
@@ -223,6 +225,14 @@ static void handleDeviceManagement( void *system, uint8_t *rcvdata, uint16_t rcv
         case DEVICE_CONFIGURATION_REQUEST:
             logDebug( system, "Device Management request" );
             ret_head.status = checkConnection( system, conn, conn_head );
+            if( ret_head.status == CHECK_DUPLICATE ) {
+                ret_head.status = E_NO_ERROR;           // repeated request: acknowledge again, do not process twice
+                ret_head.structlength = sizeof( EIBNETIP_COMMON_CONNECTION_HEADER );
+                ret_head.channelid = conn_head->channelid;
+                ret_head.sequencecounter = conn_head->sequencecounter;
+                eibNetIpSendControl( system, NULL, &conn->hpai, DEVICE_CONFIGURATION_ACK, (uint8_t *) &ret_head, sizeof( EIBNETIP_COMMON_CONNECTION_HEADER ));
+                return;
+            }
             if( ret_head.status != E_NO_ERROR ) 
                     return; // some sort of error, do nothing
             
@@ -287,8 +297,24 @@ static int handleTunneling( void *system, uint8_t *rcvdata, uint16_t rcvdatalen,
             logDebug( system, "Tunneling request" );
 
             // check health and consistency of connection
-            if( (ret_head.status = checkConnection( system, conn, conn_head )) != E_NO_ERROR ) {
-                // return nack unless connection has been killed
+            // with --strict_eibnet (KNXnet/IP tunnelling sequence counter rules):
+            // - repeated frame (our ack got lost): acknowledge again, but do not forward it a second time
+            // - wrong channel or out-of-sequence frame: discard without acknowledgement
+            ret_head.status = checkConnection( system, conn, conn_head );
+            if( ret_head.status == CHECK_DUPLICATE ) {
+                ret_head.status          = E_NO_ERROR;
+                ret_head.structlength    = sizeof( EIBNETIP_COMMON_CONNECTION_HEADER );
+                ret_head.channelid       = conn_head->channelid;
+                ret_head.sequencecounter = conn_head->sequencecounter;
+                eibNetIpSendData( system, NULL, &conn->hpai, TUNNELLING_ACK, (uint8_t *) &ret_head, sizeof( EIBNETIP_COMMON_CONNECTION_HEADER ));
+                logDebug( system, "Repeated tunneling request %d acknowledged and discarded", conn_head->sequencecounter );
+                return( 0 );
+            }
+            if( ret_head.status != E_NO_ERROR ) {
+                if( config.strict_eibnet ) {
+                    return( -1 );
+                }
+                // 2.0.3 behaviour: return nack unless connection has been killed
                 if( conn->hpai.hostprotocol != 0 ) {
                     ret_head.structlength    = sizeof( EIBNETIP_COMMON_CONNECTION_HEADER );
                     ret_head.channelid       = conn_head->channelid;
@@ -454,6 +480,7 @@ static int handleTunneling( void *system, uint8_t *rcvdata, uint16_t rcvdatalen,
  **/
 static uint8_t checkConnection( void *system, EIBNETIP_CONNECTION *connection, EIBNETIP_COMMON_CONNECTION_HEADER *head )
 {
+    // returns E_NO_ERROR, CHECK_DUPLICATE (repeated request) or an error code
     if( head->channelid != connection->channelid || connection->channelid == 0 ) {
         logDebug( system, "Invalid channel id: 0x%02x", head->channelid );
         return E_CONNECTION_ID;
@@ -463,9 +490,13 @@ static uint8_t checkConnection( void *system, EIBNETIP_CONNECTION *connection, E
         // sequence numbers match - everything ok
         // next request should have new sequence number
         connection->sequencecounter_rcv++;
-    } else if( head->sequencecounter == connection->sequencecounter_rcv -1 ) {
+    } else if( head->sequencecounter == (uint8_t)(connection->sequencecounter_rcv -1) ) {
         // client missed our ack and resent request
-        // resend our reply (with same sequence number)
+        // resend our reply (with same sequence number), but do not process the request again
+        if( config.strict_eibnet ) {
+            logDebug( system, "Repeated sequence counter: 0x%02x", head->sequencecounter );
+            return CHECK_DUPLICATE;
+        }
     } else {
         // out of sequence
         logDebug( system, "Bad sequence counter: 0x%02x, expected: 0x%02x", head->sequencecounter, connection->sequencecounter_rcv );

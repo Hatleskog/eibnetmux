@@ -164,6 +164,7 @@ typedef struct {
     uint32_t        ip;
     uint8_t         eibConnectionType:4;
     uint8_t         daemon:1;
+    uint8_t         strict_eibnet:1;    // -X: strict KNXnet/IP frame order/sequence handling (default off = 2.0.3 behaviour)
     uint8_t         tunnelmode;                 // monitor or not
     char            *eibConnectionParam;
     uint32_t        eibServerIP;

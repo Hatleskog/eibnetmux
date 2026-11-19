@@ -246,7 +246,7 @@ void *EIBnetServerForward( void *arg )
                         if( blocked & ((connmask_t)1 << loop) ) {
                             // older request outstanding - wait
                         } else if( eibcon[loop].nextsend.tv_sec != 0 ) {
-                            blocked |= ((connmask_t)1 << loop);
+                            if( config.strict_eibnet ) blocked |= ((connmask_t)1 << loop);
                         } else {
                             // only forward requests not marked for later resending
                             if( eibcon[loop].counter >= MAX_RESENDS ) {
@@ -270,7 +270,7 @@ void *EIBnetServerForward( void *arg )
                                     resend.tv_usec = eibcon[loop].nextsend.tv_usec;
                                 }
                                 eibcon[loop].counter++;
-                                blocked |= ((connmask_t)1 << loop);
+                                if( config.strict_eibnet ) blocked |= ((connmask_t)1 << loop);
                             }
                         }
                     }

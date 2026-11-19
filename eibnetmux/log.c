@@ -252,7 +252,12 @@ char *logSetDest( char *dest, int ringsize )
     int             facility;
 
     if( dest == NULL ) return( "no log destination" );
-    if( strncasecmp( dest, "file:", 5 ) == 0 ) {
+    if( strcasecmp( dest, "stderr" ) == 0 || strcasecmp( dest, "stderr:" ) == 0 ) {
+        // e.g. under systemd (Type=simple): stderr goes to the journal
+        destType = destFile;
+        destFile_fp = stderr;
+        setvbuf( destFile_fp, NULL, _IOLBF, 0 );
+    } else if( strncasecmp( dest, "file:", 5 ) == 0 ) {
         destType = destFile;
         if( (destFile_fp = fopen( &dest[5], "a" )) == NULL ) {
             snprintf( errbuf, sizeof( errbuf ), "unable to open log file: %s", strerror( errno ));
@@ -276,7 +281,7 @@ char *logSetDest( char *dest, int ringsize )
         if( (destUDP_sock = socket( PF_INET, SOCK_DGRAM, IPPROTO_UDP )) < 0 ) return( "unable to create udp log socket" );
         fcntl( destUDP_sock, F_SETFL, O_NONBLOCK );
     } else {
-        return( "unknown log destination type (use file:, syslog: or udp:)" );
+        return( "unknown log destination type (use file:, syslog:, udp: or stderr)" );
     }
 
     if( ringsize > 0 ) {
