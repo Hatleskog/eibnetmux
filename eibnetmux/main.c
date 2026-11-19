@@ -483,7 +483,6 @@ int main(int argc, char **argv )
             logDump( THIS_MODULE );
 #ifdef WITH_MEMORY
             dumpMemory( THIS_MODULE );
-            zlogMemoryDump( THIS_MODULE, zlogLevelCustom3 );
             logDump( THIS_MODULE );
             dynmem = sbrk( 0 );
             logDebug( THIS_MODULE, "dynmem = 0x%0*lx", sizeof( dynmem ) *2, dynmem );
@@ -509,7 +508,6 @@ int main(int argc, char **argv )
 
 #ifdef WITH_MEMORY
     dumpMemory( THIS_MODULE );
-    zlogMemoryDump( THIS_MODULE, zlogLevelCustom3 );
     logDump( THIS_MODULE );
 #endif
     

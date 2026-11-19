@@ -246,7 +246,7 @@ static ENMX_HANDLE _enmx_open( int mode, char *hostname, char *myname )
     
     // establish connection with eibnetmux
     proto_entry = getprotobyname( "tcp" );
-    sock_con = socket( PF_INET, SOCK_STREAM, proto_entry->p_proto );
+    sock_con = socket( PF_INET, SOCK_STREAM, (proto_entry != NULL) ? proto_entry->p_proto : IPPROTO_TCP );
     if( sock_con < 0 ) {
         return( ENMX_E_RESOURCE );
     }

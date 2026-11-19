@@ -165,7 +165,7 @@ void dumpMemory( void *module )
         logMemory( module, "  0x%0*lx / %4d bytes @ %6d/%02d/%02d %02d:%02d:%02d.%03d - %s @ %s",
                    sizeof( ptr ) *2, ptr, (int)block->size,
                    ltime->tm_year + 1900, ltime->tm_mon +1, ltime->tm_mday, ltime->tm_hour, ltime->tm_min, ltime->tm_sec,
-                   (int)block->timestamp.tv_usec / 1000, block->description, zlogLoggerGetName( block->module ));
+                   (int)block->timestamp.tv_usec / 1000, block->description, logGetName( block->module ));
     }
 }
 

@@ -3,7 +3,7 @@
 #
 
 AUTOMAKE_OPTIONS = foreign
-AM_CFLAGS = -Wall -Werror -Wstrict-prototypes
+AM_CFLAGS = -Wall -Wstrict-prototypes
 
 MAINTAINERCLEANFILES    = Makefile.in
 

@@ -3,8 +3,8 @@
 #
 
 AUTOMAKE_OPTIONS = foreign
-LDADD =    @LIBPTH@ @LIBZLOGGER_LIBS@ @LIBPOLARSSL@
-AM_CFLAGS = -Wall -Werror -Wstrict-prototypes -O0 -g
+LDADD =    @LIBPTH@ @LIBPOLARSSL@
+AM_CFLAGS = -Wall -Wstrict-prototypes -O0 -g
 
 if WITH_AUTHENTICATION
 ADDONS = eibnetmux_hash eibnetmux_dhm

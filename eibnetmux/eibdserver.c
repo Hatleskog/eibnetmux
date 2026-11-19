@@ -1035,7 +1035,7 @@ void *EIBDListener( void *arg )
      * setup listener
      */
     proto_entry = getprotobyname( "tcp" );
-    eibd_server = socket( PF_INET, SOCK_STREAM, proto_entry->p_proto );
+    eibd_server = socket( PF_INET, SOCK_STREAM, (proto_entry != NULL) ? proto_entry->p_proto : IPPROTO_TCP );
     tmp = 1;
     setsockopt( eibd_server, SOL_SOCKET, SO_REUSEADDR, &tmp, sizeof( tmp ));
     server.sin_family = AF_INET;

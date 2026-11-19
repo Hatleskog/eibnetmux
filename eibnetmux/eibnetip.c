@@ -631,6 +631,7 @@ static void handleSearchRequest( void *system, uint8_t *rcvdata, uint16_t rcvdat
     char                    *ptr;
     int                     r;
     char                    ip_text[BUFSIZE_IPADDR];
+    uint32_t                src_ip = 0;
 
     hpai = (EIBNETIP_HPAI *) rcvdata;
     if( system != EIBNETIP_SERVER ) {
@@ -649,7 +650,10 @@ static void handleSearchRequest( void *system, uint8_t *rcvdata, uint16_t rcvdat
     packetsize += hpai_own->structlength;
     
     // get my ip address for peer
-    if( (r = network_getsourceaddress( hpai->ip, (uint32_t *)&hpai_own->ip )) != 0 ) {
+    // hpai_own->ip is a packed (unaligned) member: never write it through a uint32_t pointer
+    r = network_getsourceaddress( hpai->ip, &src_ip );
+    hpai_own->ip = src_ip;
+    if( r != 0 ) {
         logError( system, msgEIBnetNoSourceIP, r );
     } else {
         logDebug( system, "Source IP: %s", ip_addr( hpai_own->ip, ip_text ));
@@ -759,6 +763,7 @@ static void handleConnectRequest( void *system, uint8_t *rcvdata, uint16_t rcvda
     int                         nr_clients;
     int                         r;
     char                        ip_text[BUFSIZE_IPADDR];
+    uint32_t                    src_ip = 0;
 
     hpai_control = (EIBNETIP_HPAI *) rcvdata;
     if( system != EIBNETIP_SERVER ) {
@@ -782,7 +787,10 @@ static void handleConnectRequest( void *system, uint8_t *rcvdata, uint16_t rcvda
     response->dataendpoint.port         = htons( config.eib_port );
     
     // get my ip address for peer
-    if( (r = network_getsourceaddress( hpai_control->ip, (uint32_t *)&response->dataendpoint.ip )) != 0 ) {
+    // dataendpoint.ip is a packed (unaligned) member: never write it through a uint32_t pointer
+    r = network_getsourceaddress( hpai_control->ip, &src_ip );
+    response->dataendpoint.ip = src_ip;
+    if( r != 0 ) {
         logError( system, msgEIBnetNoSourceIP, r );
         free( response );
         return;

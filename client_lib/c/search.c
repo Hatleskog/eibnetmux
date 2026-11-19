@@ -159,7 +159,7 @@ static sENMX_Server *_getservers( int mode, int seconds )
     client.sin_port = htons( 0 );
     
     proto_entry = getprotobyname( "udp" );
-    sock = socket( PF_INET, SOCK_DGRAM, proto_entry->p_proto );
+    sock = socket( PF_INET, SOCK_DGRAM, (proto_entry != NULL) ? proto_entry->p_proto : IPPROTO_UDP );
     if( sock < 0 || bind( sock, (struct sockaddr *)&client, sizeof( struct sockaddr_in )) == -1 ) {
         return( NULL );
     }

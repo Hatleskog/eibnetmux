@@ -26,6 +26,16 @@
 #include <stdlib.h>
 #include <sys/types.h>
 #include <string.h>
+#include <strings.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <netdb.h>
+#include <syslog.h>
+#include <time.h>
+#include <unistd.h>
+#include <sys/socket.h>
+#include <sys/time.h>
+#include <netinet/in.h>
 
 #include "eibnetmux.h"
 #include "include/log.h"
@@ -44,17 +54,42 @@ void    *logModuleSocketServer = NULL;
 
 /*
  * Local variables
+ *
+ * Built-in replacement for the zLogger library: one standard destination
+ * (file:, syslog: or udp:) plus an optional in-memory ring buffer that is
+ * dumped to the standard destination on SIGUSR2.
  */
+typedef struct {
+    const char  *name;
+} sLogModule;
+
+typedef enum { destFile, destSyslog, destUDP } eLogDest;
+
 static unsigned int     logLevel;
 static unsigned int     ringLevel;
-static zlogAppender     appender_standard;
-static zlogAppender     appender_ring = NULL;
+static eLogDest         destType = destFile;
+static FILE             *destFile_fp = NULL;
+static int              destUDP_sock = -1;
+static struct sockaddr_in destUDP_addr;
+static char             *ringBuf = NULL;        // circular buffer of '\0' terminated lines
+static size_t           ringSize = 0;
+static size_t           ringPos = 0;
+static int              ringWrapped = 0;
+
+static sLogModule       modMain             = { "Main" };
+static sLogModule       modConfig           = { "Config" };
+static sLogModule       modEIBnetClient     = { "EIBnet/IP Client" };
+static sLogModule       modEIBDServer       = { "EIBD Server" };
+static sLogModule       modEIBnetServer     = { "EIBnet/IP Server" };
+static sLogModule       modSocketServer     = { "TCP Server" };
 
 
 /*
  * Local functions
  */
-static void     *getLogger( char *name );
+static const char   *levelName( unsigned int level );
+static void         logOutput( unsigned int level, const char *line_with_time, const char *line_no_time );
+static void         ringAppend( const char *line );
 
 
 /*
@@ -159,53 +194,19 @@ static char *messages[] = {
 
 char *logInit( void )
 {
-    char    path[BUFSIZ];
-    char    *err;
-    
-    // register additional log levels
-    if( zlogLevelSetName( zlogLevelCustom0, "TRS" ) != 0 ) return( zlogErrorString( zlogErrno ));
-    if( zlogLevelSetName( zlogLevelCustom1, "TRT" ) != 0 ) return( zlogErrorString( zlogErrno ));
-    if( zlogLevelSetName( zlogLevelCustom2, "TRE" ) != 0 ) return( zlogErrorString( zlogErrno ));
-    if( zlogLevelSetName( zlogLevelCustom3, "MEM" ) != 0 ) return( zlogErrorString( zlogErrno ));
-    
-    // load pth appenders
-    sprintf( path, "%s/app_pth_file.so", zlogPluginDir() );
-    if( (err = zlogPluginLoad( path )) != NULL ) {
-        return( err );
-    }
-    sprintf( path, "%s/app_pth_udp.so", zlogPluginDir() );
-    if( (err = zlogPluginLoad( path )) != NULL ) {
-        return( err );
-    }
-    
-    if( (logModuleMain = getLogger( "Main" )) == NULL ) return( zlogErrorString( zlogErrno ));
-    if( (logModuleConfig = getLogger( "Config" )) == NULL ) return( zlogErrorString( zlogErrno ));
-    if( (logModuleEIBnetClient = getLogger( "EIBnet/IP Client" )) == NULL ) return( zlogErrorString( zlogErrno ));
-    if( (logModuleEIBDServer = getLogger( "EIBD Server" )) == NULL ) return( zlogErrorString( zlogErrno ));
-    if( (logModuleEIBnetServer = getLogger( "EIBnet/IP Server" )) == NULL ) return( zlogErrorString( zlogErrno ));
-    if( (logModuleSocketServer = getLogger( "TCP Server" )) == NULL ) return( zlogErrorString( zlogErrno ));
-    
+    logModuleMain         = &modMain;
+    logModuleConfig       = &modConfig;
+    logModuleEIBnetClient = &modEIBnetClient;
+    logModuleEIBDServer   = &modEIBDServer;
+    logModuleEIBnetServer = &modEIBnetServer;
+    logModuleSocketServer = &modSocketServer;
     return( NULL );
 }
 
 
-static void *getLogger( char *name )
+const char *logGetName( void *l )
 {
-    zlogLogger      logger;
-    unsigned int    effective_level;
-    
-    // effective_level = (logLevel & zlogLevelDebug) ? logLevel : logLevel + zlogLevelDebug;
-    effective_level = logLevel | ringLevel;
-    if( (logger = zlogLoggerCreate( name, effective_level )) == NULL ) {
-        return( NULL );
-    }
-    if( zlogLoggerAddAppender( logger, appender_standard, logLevel, 1 ) != 0 ) {
-        return( NULL );
-    }
-    if( logLevel != effective_level && appender_ring != NULL ) {
-        zlogLoggerAddAppender( logger, appender_ring, ringLevel, 0 );
-    }
-    return( logger );
+    return( (l != NULL) ? ((sLogModule *)l)->name : "-" );
 }
 
 
@@ -221,14 +222,64 @@ void logSetRingLevel( unsigned int level )
 }
 
 
+static int syslogFacility( const char *name )
+{
+    static const struct { const char *name; int facility; } facilities[] = {
+        { "user", LOG_USER }, { "mail", LOG_MAIL }, { "daemon", LOG_DAEMON }, { "auth", LOG_AUTH },
+        { "lpr", LOG_LPR }, { "news", LOG_NEWS }, { "uucp", LOG_UUCP }, { "cron", LOG_CRON },
+        { "authpriv", LOG_AUTHPRIV }, { "ftp", LOG_FTP }, { NULL, 0 }
+    };
+    int     loop;
+
+    for( loop = 0; facilities[loop].name != NULL; loop++ ) {
+        if( strcasecmp( name, facilities[loop].name ) == 0 ) return( facilities[loop].facility );
+    }
+    if( strncasecmp( name, "local", 5 ) == 0 && name[5] >= '0' && name[5] <= '7' && name[6] == '\0' ) {
+        return( LOG_LOCAL0 + ((name[5] - '0') << 3) );
+    }
+    return( -1 );
+}
+
+
 char *logSetDest( char *dest, int ringsize )
 {
-    char    ring[20];
-    
-    if( (appender_standard = zlogAppenderSimple( "eibnetmux", dest )) == NULL ) return( zlogErrorString( zlogErrno ));
+    static char     errbuf[256];
+    char            host[256];
+    char            *colon;
+    struct hostent  *he;
+    int             facility;
+
+    if( dest == NULL ) return( "no log destination" );
+    if( strncasecmp( dest, "file:", 5 ) == 0 ) {
+        destType = destFile;
+        if( (destFile_fp = fopen( &dest[5], "a" )) == NULL ) {
+            snprintf( errbuf, sizeof( errbuf ), "unable to open log file: %s", strerror( errno ));
+            return( errbuf );
+        }
+        setvbuf( destFile_fp, NULL, _IOLBF, 0 );
+    } else if( strncasecmp( dest, "syslog:", 7 ) == 0 ) {
+        destType = destSyslog;
+        if( (facility = syslogFacility( &dest[7] )) < 0 ) return( "unknown syslog facility" );
+        openlog( "eibnetmux", LOG_ODELAY, facility );
+    } else if( strncasecmp( dest, "udp:", 4 ) == 0 ) {
+        destType = destUDP;
+        snprintf( host, sizeof( host ), "%s", &dest[4] );
+        if( (colon = strrchr( host, ':' )) == NULL ) return( "udp destination must be udp:host:port" );
+        *colon++ = '\0';
+        memset( &destUDP_addr, 0, sizeof( destUDP_addr ));
+        destUDP_addr.sin_family = AF_INET;
+        destUDP_addr.sin_port = htons( atoi( colon ));
+        if( (he = gethostbyname( host )) == NULL || he->h_addrtype != AF_INET ) return( "unknown udp log host" );
+        memcpy( &destUDP_addr.sin_addr, he->h_addr_list[0], sizeof( destUDP_addr.sin_addr ));
+        if( (destUDP_sock = socket( PF_INET, SOCK_DGRAM, IPPROTO_UDP )) < 0 ) return( "unable to create udp log socket" );
+        fcntl( destUDP_sock, F_SETFL, O_NONBLOCK );
+    } else {
+        return( "unknown log destination type (use file:, syslog: or udp:)" );
+    }
+
     if( ringsize > 0 ) {
-        sprintf( ring, "ring:%d", ringsize );
-        appender_ring = zlogAppenderSimple( "eibnetmux_ring", ring );
+        ringSize = (size_t)ringsize * 1024;
+        if( (ringBuf = calloc( 1, ringSize )) == NULL ) return( "out of memory for ring buffer" );
     }
     return( NULL );
 }
@@ -246,6 +297,103 @@ unsigned int logGetRingLevel( void )
 }
 
 
+static const char *levelName( unsigned int level )
+{
+    switch( level ) {
+        case zlogLevelInfo:     return( "INF" );
+        case zlogLevelVerbose:  return( "INF" );
+        case zlogLevelWarning:  return( "WRN" );
+        case zlogLevelError:    return( "ERR" );
+        case zlogLevelCritical: return( "CRT" );
+        case zlogLevelFatal:    return( "FAT" );
+        case zlogLevelUser:     return( "USR" );
+        case zlogLevelDebug:    return( "DEB" );
+        case zlogLevelTrace:    return( "TRC" );
+        case zlogLevelCustom0:  return( "TRS" );
+        case zlogLevelCustom1:  return( "TRT" );
+        case zlogLevelCustom2:  return( "TRE" );
+        case zlogLevelCustom3:  return( "MEM" );
+        default:                return( "UNK" );
+    }
+}
+
+
+static int syslogPriority( unsigned int level )
+{
+    switch( level ) {
+        case zlogLevelWarning:  return( LOG_WARNING );
+        case zlogLevelError:    return( LOG_ERR );
+        case zlogLevelCritical: return( LOG_CRIT );
+        case zlogLevelFatal:    return( LOG_ALERT );
+        case zlogLevelInfo:
+        case zlogLevelVerbose:
+        case zlogLevelUser:     return( LOG_INFO );
+        default:                return( LOG_DEBUG );
+    }
+}
+
+
+static void logOutput( unsigned int level, const char *line_with_time, const char *line_no_time )
+{
+    switch( destType ) {
+        case destFile:
+            if( destFile_fp != NULL ) fprintf( destFile_fp, "%s\n", line_with_time );
+            break;
+        case destSyslog:
+            syslog( syslogPriority( level ), "%s", line_no_time );
+            break;
+        case destUDP:
+            if( destUDP_sock >= 0 ) {
+                sendto( destUDP_sock, line_with_time, strlen( line_with_time ), 0,
+                        (struct sockaddr *)&destUDP_addr, sizeof( destUDP_addr ));
+            }
+            break;
+    }
+}
+
+
+static void ringAppend( const char *line )
+{
+    size_t  len, loop;
+
+    if( ringBuf == NULL ) return;
+    len = strlen( line ) + 1;
+    if( len > ringSize ) return;
+    for( loop = 0; loop < len; loop++ ) {
+        ringBuf[ringPos++] = line[loop];
+        if( ringPos >= ringSize ) {
+            ringPos = 0;
+            ringWrapped = 1;
+        }
+    }
+}
+
+
+static void vlog( void *l, unsigned int level, int msgid, const char *fmt, va_list ap )
+{
+    char            text[2048];
+    char            line[2200];
+    char            *body;
+    struct timeval  tv;
+    struct tm       tm;
+    int             n;
+
+    if( ((logLevel | ringLevel) & level) == 0 ) return;
+
+    vsnprintf( text, sizeof( text ), fmt, ap );
+    gettimeofday( &tv, NULL );
+    localtime_r( &tv.tv_sec, &tm );
+    n = snprintf( line, sizeof( line ), "%04d/%02d/%02d %02d:%02d:%02d.%03d - ",
+                  tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec,
+                  (int)(tv.tv_usec / 1000) );
+    body = &line[n];
+    snprintf( body, sizeof( line ) - n, "%s - %d - %s - %s", levelName( level ), msgid, logGetName( l ), text );
+
+    if( logLevel & level ) logOutput( level, line, body );
+    if( ringLevel & level ) ringAppend( line );
+}
+
+
 void log_message( void *l, unsigned int level, int msgid, ... )
 {
     char        *msg;
@@ -260,17 +408,38 @@ void log_message( void *l, unsigned int level, int msgid, ... )
     } else {
         msg = messages[msgid];
     }
-    zlogv( l, level, msgid, msg, ap );
+    vlog( l, level, msgid, msg, ap );
     va_end( ap );
 }
 
+
 void logDump( void *l )
 {
-    zlog( l, zlogLevelInfo, -1, "*********************" );
-    zlog( l, zlogLevelInfo, -1, "* Dumping debug log *" );
-    zlog( l, zlogLevelInfo, -1, "*********************" );
-    zlogRingDump( l );
-    zlog( l, zlogLevelInfo, -1, "*********************" );
-    zlog( l, zlogLevelInfo, -1, "* Debug dump end    *" );
-    zlog( l, zlogLevelInfo, -1, "*********************" );
+    static const char   *banner[] = { "*********************", "* Dumping debug log *", "*********************",
+                                      "*********************", "* Debug dump end    *", "*********************" };
+    char                line[2200];
+    size_t              pos, n;
+    int                 loop;
+
+    // banner and dump always go to the standard destination, regardless of log level
+    for( loop = 0; loop < 3; loop++ ) logOutput( zlogLevelInfo, banner[loop], banner[loop] );
+    if( ringBuf != NULL && (ringWrapped || ringPos > 0) ) {
+        pos = ringPos;
+        if( ringWrapped ) {
+            // oldest data starts at ringPos; skip the partial line that was overwritten
+            while( ringBuf[pos] != '\0' ) pos = (pos + 1) % ringSize;
+            pos = (pos + 1) % ringSize;
+        } else {
+            pos = 0;
+        }
+        while( pos != ringPos ) {
+            for( n = 0; ringBuf[pos] != '\0' && pos != ringPos; pos = (pos + 1) % ringSize ) {
+                if( n < sizeof( line ) - 1 ) line[n++] = ringBuf[pos];
+            }
+            line[n] = '\0';
+            if( pos != ringPos ) pos = (pos + 1) % ringSize;    // skip terminator
+            if( n > 0 ) logOutput( zlogLevelDebug, line, line );
+        }
+    }
+    for( loop = 3; loop < 6; loop++ ) logOutput( zlogLevelInfo, banner[loop], banner[loop] );
 }

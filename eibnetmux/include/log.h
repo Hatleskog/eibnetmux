@@ -22,7 +22,26 @@
 
 #include <stdint.h>
 
-#include <zlogger/zlogger.h>
+/*
+ * log levels (bit mask) - identical values to the former zLogger levels,
+ * so -l / -r command line values and the management protocol are unchanged
+ */
+enum {
+    zlogLevelNone       =    0,
+    zlogLevelInfo       =    1,
+    zlogLevelVerbose    =    2,
+    zlogLevelWarning    =    4,
+    zlogLevelError      =    8,
+    zlogLevelCritical   =   16,
+    zlogLevelFatal      =   32,
+    zlogLevelUser       =   64,
+    zlogLevelDebug      =  128,
+    zlogLevelTrace      =  256,
+    zlogLevelCustom0    =  512,     /* TRS - trace server */
+    zlogLevelCustom1    = 1024,     /* TRT - trace socket server */
+    zlogLevelCustom2    = 2048,     /* TRE - trace eibd server */
+    zlogLevelCustom3    = 4096,     /* MEM - memory */
+};
 
 
 /*
@@ -147,6 +166,7 @@ extern unsigned int logGetLevel( void );
 extern unsigned int logGetRingLevel( void );
 extern void         log_message( void *l, unsigned int level, int msgid, ... );
 extern void         logDump( void *l );
+extern const char   *logGetName( void *l );
 
 
 /*

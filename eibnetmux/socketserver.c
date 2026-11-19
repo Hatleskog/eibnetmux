@@ -1653,7 +1653,7 @@ void *SocketTCP( void *arg )
      * setup listener
      */
     proto_entry = getprotobyname( "tcp" );
-    sock_tcpserver = socket( PF_INET, SOCK_STREAM, proto_entry->p_proto );
+    sock_tcpserver = socket( PF_INET, SOCK_STREAM, (proto_entry != NULL) ? proto_entry->p_proto : IPPROTO_TCP );
     tmp = 1;
     setsockopt( sock_tcpserver, SOL_SOCKET, SO_REUSEADDR, &tmp, sizeof( tmp ));
     server.sin_family = AF_INET;
