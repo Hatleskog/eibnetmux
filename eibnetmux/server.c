@@ -389,6 +389,60 @@ char *EIBnetServerStatus( void )
 }
 
 /*
+ * KNXnet/IP NAT mode ("route back")
+ * an HPAI with IP address 0.0.0.0 and/or port 0 means: answer to the source address/port
+ * of the received datagram. Replace such fields in the request by the sender's address,
+ * so all later code (responses, connection table, data endpoint, own source address) works
+ * with the real endpoint. HPAIs with real addresses are not touched.
+ */
+static void routeBackHPAI( uint8_t *hpai, uint8_t *end, struct sockaddr_in *client, const char *what )
+{
+    EIBNETIP_HPAI   tmp;
+    char            ip_text[BUFSIZE_IPADDR];
+
+    if( hpai + sizeof( EIBNETIP_HPAI ) > end || hpai[0] != sizeof( EIBNETIP_HPAI )) {
+        return;
+    }
+    memcpy( &tmp, hpai, sizeof( EIBNETIP_HPAI ));       // packed & unaligned in the buffer
+    if( tmp.ip != 0 && tmp.port != 0 ) {
+        return;
+    }
+    if( tmp.ip == 0 ) {
+        tmp.ip = client->sin_addr.s_addr;
+    }
+    if( tmp.port == 0 ) {
+        tmp.port = client->sin_port;
+    }
+    memcpy( hpai, &tmp, sizeof( EIBNETIP_HPAI ));
+    logDebug( THIS_MODULE, "NAT mode: %s endpoint routed back to %s:%d", what, ip_addr( tmp.ip, ip_text ), ntohs( tmp.port ));
+}
+
+static void routeBack( uint8_t *buf, int len, struct sockaddr_in *client )
+{
+    uint8_t     *end = buf + len;
+    uint16_t    servicetype;
+
+    if( len < 6 + (int)sizeof( EIBNETIP_HPAI ) || buf[0] != HEADER_SIZE_10 ) {
+        return;
+    }
+    servicetype = (buf[2] << 8) | buf[3];
+    switch( servicetype ) {
+        case SEARCH_REQUEST:
+        case DESCRIPTION_REQUEST:
+            routeBackHPAI( &buf[6], end, client, "control" );
+            break;
+        case CONNECT_REQUEST:
+            routeBackHPAI( &buf[6], end, client, "control" );
+            routeBackHPAI( &buf[6 + buf[6]], end, client, "data" );
+            break;
+        case CONNECTIONSTATE_REQUEST:
+        case DISCONNECT_REQUEST:
+            routeBackHPAI( &buf[8], end, client, "control" );
+            break;
+    }
+}
+
+/*
  * EIBnetServer thread
  * 
  * setup udp receiver for eibnet/ip packets
@@ -565,6 +619,8 @@ void *EIBnetServer( void *arg )
         	p_secAddr = NULL;
         }
         
+        routeBack( buf, len, &client );
+
         dump = hexdump( EIBNETIP_SERVER, buf, len );
         logTraceServer( EIBNETIP_SERVER, msgFrameReceived, ip_addr( client.sin_addr.s_addr, ip_text ), ntohs( client.sin_port ), dump );
         free( dump );
