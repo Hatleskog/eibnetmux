@@ -10,3 +10,63 @@
 2009.05.23	Removed $Id CVS-keywords from sources
 2009.09.01	v1.9.11
 			Added webmon
+2026.11.19	v2.0.4 (fork: modernisation for current Debian-based systems)
+			no external libraries: GNU Pth replaced by POSIX threads (pthcompat.c),
+			zLogger replaced by built-in logger, PolarSSL dropped (authentication disabled)
+			autotools updated (autoconf 2.71+, automake 1.16+), aarch64 support
+			new optional -X/--strict_eibnet: strict KNXnet/IP frame order and sequence handling
+			(default off = 2.0.3 behaviour); new --log_dest=stderr for systemd
+			channel ids range-checked, packed-member and getprotobyname fixes
+2026.11.19	v2.0.5
+			EIBnet/IP server: KNXnet/IP NAT mode (route back): an HPAI 0.0.0.0 and/or port 0
+			in SEARCH/DESCRIPTION/CONNECT/CONNECTIONSTATE/DISCONNECT requests is replaced by the
+			sender's address/port (ETS and Calimero NAT mode)
+2026.11.19	v2.0.6
+			EIBnet/IP server: NAT mode: a CONNECT_RESPONSE to a request with route-back HPAIs
+			(0.0.0.0 and/or port 0) carries the route-back data endpoint 0.0.0.0:0, as KNX IP
+			interfaces do (ETS 6 with NAT ticked stalled on the real address)
+2026.11.19	v2.0.7
+			EIBnet/IP server: cEMI device management (DEVICE_MGMT connections, KNX 03.06.03 / 03.08.03):
+			M_PropRead.req is answered with an M_PropRead.con that echoes IOT/OI/PID/NoE/SIX plus the value
+			(device object PID 1/11/56, cEMI server object PID 1/51/52/53/64, KNXnet/IP object PID 1/52),
+			or a negative con (NoE 0 + cEMI error code); M_PropWrite.req gets an M_PropWrite.con; M_Reset.req
+			is ignored. The con uses the connection's own outbound sequence counter, is sent without blocking
+			the receiver thread and repeated once after 10 s without ack. Repeated requests are acked again
+			but not processed. Fixes ~13 s ETS connection tests (hardcoded con with sequence 0x80).
+			Device management connections no longer get bus TUNNELLING_REQUESTs (they shared and
+			advanced the connection's outbound sequence counter).
+2026.11.19	v2.0.8
+			EIBnet/IP server: frames for an existing channel are only accepted from the client that owns it
+			(UDP source = one of its control/data endpoints or the source of its CONNECT_REQUEST; NAT mode:
+			the routed-back source): CONNECTIONSTATE_REQUESTs from anyone else get E_CONNECTION_ID (0x21),
+			DISCONNECT_REQUESTs get E_CONNECTION_ID without closing the channel, TUNNELLING and device
+			management frames are discarded (debug log line). A client still heartbeating a channel id from
+			before an eibnetmux restart (openHAB) was answered E_NO_ERROR on another client's channel and
+			never reconnected.
+2026.11.19	v2.0.9
+			EIBnet/IP and socket server: transport connection ownership. All local clients share the tunnel's
+			individual address; a client's T_Connect to device D makes it the owner of D. Connection-oriented
+			frames (T_Connect/T_Disconnect/T_Data_Connected/T_ACK/T_NAK) from D to the tunnel address go only to
+			the owner; connection-oriented frames from a client are no longer copied to the other clients; frames
+			to an owned device from another client and to the tunnel address itself are not forwarded (the sender
+			still gets its L_DATA_CON). The owner is forgotten on T_Disconnect, when its connection closes, or after
+			15 s without traffic. Fixes ETS downloads failing ("device could not be found", "authentication failed")
+			because openHAB/Calimero answered ETS's sessions with T_Disconnect. Group, broadcast and connectionless
+			individual frames are unchanged.
+2026.11.19	v2.0.10
+			Forwarder wake-ups: the EIBnet/IP server, socket server and EIBD forwarders shared one condition
+			variable (condQueueServer), the client forwarder had a plain one; a notification sent while a forwarder
+			was busy was lost and the frame waited for the next timed wake-up (up to 5 s, at debug log level often).
+			Every forwarder now has its own condition plus a sticky pending flag checked under the mutex before
+			waiting (queueNotify/queueWait).
+			Transport connection ownership: a T_Connect to a device owned by another client is rejected at once
+			with a T_Disconnect from the device to the tunnel address (plus the positive L_DATA_CON) instead of
+			taking the device over; the owner is released after 6 s without traffic (KNX transport layer
+			connection timeout; was 15 s); the owner table grows as needed (was 32 entries); rejected and dropped
+			connection-oriented frames are logged as warnings ("Transport connection: ..."), at most 10 per
+			60 s plus a summary line.
+2026.11.20	v2.0.11
+			Strict KNXnet/IP handling is the only behaviour: option -X/--strict_eibnet and the 2.0.3 code paths
+			removed (one unacknowledged frame per connection, in order; repeated tunnelling requests acked again
+			but not forwarded twice; out-of-sequence or wrong-channel requests discarded without ack).
+			Passing -X is now an error (unknown option): remove it from the systemd unit before upgrading.
