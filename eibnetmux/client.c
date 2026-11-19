@@ -390,6 +390,8 @@ void *EIBnetTunnelForward( void *arg )
     time_t                                  secs;
     struct timeval                          now;
     struct timeval                          resend;
+    clientmask_t                            blocked;            // connections with an unacknowledged request in this pass
+    boolean                                 rewalk = FALSE;
 
     logDebug( THIS_MODULE, "EIBnetTunnelForward" );
 
@@ -410,15 +412,20 @@ void *EIBnetTunnelForward( void *arg )
     while( true ) {
         // wait for request to be put on queue
         // secs = time( NULL ) +1;
-        logDebug( THIS_MODULE, "secs=%d, resend=%d", secs, resend.tv_sec );
-        ev_wakeup = pth_event( PTH_EVENT_TIME, pth_time( (secs == 0) ? resend.tv_sec : secs, (secs == 0) ? resend.tv_usec : 0  ));
-        pth_mutex_acquire( &mtxQueueClient, FALSE, NULL );
-        pth_cond_await( &condQueueClient, &mtxQueueClient, ev_wakeup );
-        pth_mutex_release( &mtxQueueClient );
-        if( pth_event_status( ev_wakeup ) != PTH_STATUS_OCCURRED ) {
-            logDebug( THIS_MODULE, "Entry found on forwarder queue" );
+        // (not if an acknowledgement arrived while we were walking the queue - see below)
+        if( rewalk == FALSE ) {
+            logDebug( THIS_MODULE, "secs=%d, resend=%d", secs, resend.tv_sec );
+            ev_wakeup = pth_event( PTH_EVENT_TIME, pth_time( (secs == 0) ? resend.tv_sec : secs, (secs == 0) ? resend.tv_usec : 0  ));
+            pth_mutex_acquire( &mtxQueueClient, FALSE, NULL );
+            pth_cond_await( &condQueueClient, &mtxQueueClient, ev_wakeup );
+            pth_mutex_release( &mtxQueueClient );
+            if( pth_event_status( ev_wakeup ) != PTH_STATUS_OCCURRED ) {
+                logDebug( THIS_MODULE, "Entry found on forwarder queue" );
+            }
+            pth_event_free( ev_wakeup, PTH_FREE_ALL );
         }
-        pth_event_free( ev_wakeup, PTH_FREE_ALL );
+        rewalk = FALSE;
+        blocked = 0;
         
         gettimeofday( &now, NULL );
         pQueue = queueGetHead( THIS_MODULE, queueModuleClient );
@@ -435,6 +442,7 @@ void *EIBnetTunnelForward( void *arg )
                     logDebug( THIS_MODULE, "Time to check acknowledgements - starting over at head of queue" );
                     queueItemInactive( THIS_MODULE, pQueue );
                     pQueue = queueGetHead( THIS_MODULE, queueModuleClient );    // can't return NULL as at least current entry is still on queue
+                    blocked = 0;
                     // determine next (closest) resend time
                     resend.tv_sec = 0;
                     resend.tv_usec = 0;
@@ -477,7 +485,13 @@ void *EIBnetTunnelForward( void *arg )
                     } else if( pending & 0x01 ) {
                         // send request
                         // mark for resend after 5 seconds if not acknowledged
-                        if( clientcon[loop].nextsend.tv_sec == 0 ) {
+                        // keep the order of requests: never send a request while an older one is still
+                        // unacknowledged (the acknowledgement may arrive while we walk the queue)
+                        if( blocked & ((clientmask_t)1 << loop) ) {
+                            // older request outstanding - wait
+                        } else if( clientcon[loop].nextsend.tv_sec != 0 ) {
+                            blocked |= ((clientmask_t)1 << loop);
+                        } else {
                             // only forward requests not marked for later resending
                             if( clientcon[loop].counter >= MAX_RESENDS ) {
                                 // give up after 3 retries,
@@ -501,6 +515,7 @@ void *EIBnetTunnelForward( void *arg )
                                 }
                                 logDebug( THIS_MODULE, "Setting resend=%d.%03d", resend.tv_sec, resend.tv_usec );
                                 clientcon[loop].counter++;
+                                blocked |= ((clientmask_t)1 << loop);
                             }
                         }
                     }
@@ -516,6 +531,15 @@ void *EIBnetTunnelForward( void *arg )
             }
             pth_yield( NULL );
             gettimeofday( &now, NULL );
+        }
+        
+        // an acknowledgement received while we walked the queue frees the connection for its next request
+        // (its notification may have been lost because we were not waiting): walk again right away
+        for( loop = 0; loop < EIBNETIP_MAXCLIENTS; loop++ ) {
+            if( (blocked & ((clientmask_t)1 << loop)) && clientcon[loop].channelid != 0 && clientcon[loop].nextsend.tv_sec == 0 ) {
+                rewalk = TRUE;
+                break;
+            }
         }
         
         // find out when we need to wake up at the latest to resend a request
