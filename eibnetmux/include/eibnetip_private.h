@@ -20,7 +20,7 @@
 #ifndef EIBNETIP_H_
 #define EIBNETIP_H_
 
-#include <pth.h>
+#include "pthcompat.h"
 
 #include "eibnetip.h"
 

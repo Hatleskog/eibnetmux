@@ -33,7 +33,7 @@
 #include <arpa/inet.h>
 #include <errno.h>
 
-#include <pth.h>
+#include "pthcompat.h"
 
 #include "enmx_lib.private.h"
 

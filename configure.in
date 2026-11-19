@@ -24,7 +24,11 @@ dnl Local m4 macros
 dnl AC_CONFIG_MACRO_DIR( ./m4_macros )
 
 dnl Checks for libraries.
-AC_CHECK_LIB( pth, pth_spawn, [LIBPTH=-lpth], [AC_MSG_ERROR(not found - eibnetmux requires GNU Pth - see http://www.gnu.org/software/pth/)] )
+dnl GNU Pth is no longer required - eibnetmux uses POSIX threads (eibnetmux/pthcompat.c)
+AX_SAVE_LIBS="$LIBS"
+AC_SEARCH_LIBS( pthread_create, pthread, [], [AC_MSG_ERROR(eibnetmux requires POSIX threads)] )
+LIBS="$AX_SAVE_LIBS"
+LIBPTH="-pthread"
 AC_SUBST(LIBPTH)
 AC_CHECK_LIB( m, log,,AC_MSG_ERROR(eibnetmux requires the standard math library) )
 
@@ -33,7 +37,7 @@ AC_HEADER_STDC
 AC_HEADER_STDBOOL
 AC_HEADER_TIME
 
-AC_CHECK_HEADERS( pth.h,,AC_MSG_ERROR(eibnetmux requires GNU Pth - see http://www.gnu.org/software/pth/))
+AC_CHECK_HEADERS( pthread.h poll.h,,AC_MSG_ERROR(eibnetmux requires POSIX threads and poll()))
 AC_CHECK_HEADERS_ONCE( arpa/inet.h )
 AC_CHECK_HEADERS_ONCE( ctype.h errno.h features.h getopt.h )
 AC_CHECK_HEADERS_ONCE( fcntl.h )
@@ -104,7 +108,8 @@ dnl - authentication     -
 dnl -                    -
 dnl ----------------------
 dnl authentication (requires PolarSSL for encryption support)
-AC_CHECK_LIB( polarssl, ctr_drbg_init, [LIBPOLARSSL="-lpolarssl -lz"], [AC_MSG_WARN(not found - disabling authentication support)], [-lz] )
+dnl PolarSSL is no longer supported: authentication (encrypted passwords) is always disabled
+LIBPOLARSSL=""
 AC_SUBST(LIBPOLARSSL)
 if test "$LIBPOLARSSL" = "-lpolarssl -lz"; then
   POLARSSL_LEN_TYPE

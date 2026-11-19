@@ -32,7 +32,7 @@
 #include <netdb.h>
 #include <arpa/inet.h>
 
-#include <pth.h>
+#include "pthcompat.h"
 
 #include "enmx_lib.private.h"
 

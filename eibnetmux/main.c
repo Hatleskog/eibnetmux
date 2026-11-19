@@ -34,7 +34,7 @@
 #include <pwd.h>
 #include <grp.h>
 
-#include <pth.h>
+#include "include/pthcompat.h"
 
 #ifdef WITH_MEMORY
 #ifndef  __UCLIBC__

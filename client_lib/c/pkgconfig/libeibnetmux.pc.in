@@ -6,6 +6,6 @@ includedir=${prefix}/include
 Name: eibnetmux
 Description: Multiplexes several clients onto one EIBnet/IP server (e.g. Siemens N148/21)
 Version: @VERSION@
-Libs: -L${libdir} -lpth -leibnetmux -lm
+Libs: -L${libdir} -leibnetmux -lm
 Libs.private: @LIBPTH@ @LIBPOLARSSL@
 Cflags: -I${includedir}

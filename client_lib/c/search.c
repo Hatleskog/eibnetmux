@@ -34,7 +34,7 @@
 #include <arpa/inet.h>
 #include <sys/socket.h>
 
-#include <pth.h>
+#include "pthcompat.h"
 
 #include "../../eibnetmux/include/eibnetip.h"
 #include "enmx_lib.private.h"

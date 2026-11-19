@@ -106,7 +106,7 @@
 #include <sys/socket.h>
 #include <sys/stat.h>
 
-#include <pth.h>
+#include "include/pthcompat.h"
 
 #ifdef WITH_AUTHENTICATION
 #ifdef HAVE_HAVEGE
@@ -200,7 +200,7 @@ static uint32_t         statsTotalReceived = 0;
  * local function declarations
  */
 static void     socketClearConnection( uint8_t socketid );
-static void     terminateConnection( int socketid );
+static void     terminateConnection( int socketid ) __attribute__(( noreturn ));
 static int      checkAuthorisation( int socketid, int requestedAuthorisation );
 static int      returnResult( int socketid, uint8_t status, uint16_t code );
 static void     serverShutdown( void );
@@ -276,13 +276,11 @@ static int socketCloseConnection( uint32_t connectionid )
  */
 static void terminateConnection( int socketid )
 {
-    if( socketid >= config.socketclients ) {
-        return;
+    if( socketid < config.socketclients ) {
+        close( socketcon[socketid].socket );
+        socketClearConnection( socketid );
     }
-    
-    close( socketcon[socketid].socket );
-    socketClearConnection( socketid );
-    pth_exit( NULL );
+    pth_exit( NULL );       // terminates the calling handler thread - never returns
 }
 
 
@@ -1530,7 +1528,7 @@ void *SocketFromBusForward( void *arg )
                                     }
                                     socketcon[loop].statsPacketsSent++;
                                     statsTotalSent++;
-                                    if( socketcon[loop].type == SOCKET_CMD_READ_ONCE ) {
+                                    if( socketcon[loop].socket != 0 && socketcon[loop].type == SOCKET_CMD_READ_ONCE ) {
                                         close( socketcon[loop].socket );
                                         if( socketcon[loop].threadid != 0 ) pth_abort( socketcon[loop].threadid );
                                         socketClearConnection( loop );

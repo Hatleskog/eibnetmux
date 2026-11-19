@@ -45,7 +45,7 @@
 #include <sys/socket.h>
 #include <sys/stat.h>
 
-#include <pth.h>
+#include "include/pthcompat.h"
 
 #include "eibnetmux.h"
 #include "include/log.h"
@@ -151,7 +151,7 @@ static sCmdNames        eibdCmdNames[] = {
  * local function declarations
  */
 static void     eibdClearConnection( uint8_t clientid );
-static void     eibdTerminateConnection( int clientid );
+static void     eibdTerminateConnection( int clientid ) __attribute__(( noreturn ));
 static void     eibdSendResponse( int clientid, uint16_t code );
 static void     eibdSendPacket( int clientid, unsigned char *buf, int length );
 static void     eibdFlushRest( int clientid, int length );
@@ -213,13 +213,11 @@ static int eibdCloseConnection( uint32_t connectionid )
  */
 static void eibdTerminateConnection( int clientid )
 {
-    if( clientid >= config.eibdclients ) {
-        return;
+    if( clientid < config.eibdclients ) {
+        close( eibdcon[clientid].socket );
+        eibdClearConnection( clientid );
     }
-    
-    close( eibdcon[clientid].socket );
-    eibdClearConnection( clientid );
-    pth_exit( NULL );
+    pth_exit( NULL );       // terminates the calling handler thread - never returns
 }
 
 

@@ -13,10 +13,10 @@ libeibnetmux_la_SOURCES = auth.c connection.c geterror.c init.c \
                           mgmt.c monitor.c read.c write.c vars.private.c \
                           conversions.c helper.c \
                           L7_connect.c L7_memory.c L7_reset.c L7_internal.c
-libeibnetmux_la_LDFLAGS = -version-info 2:0:0 @LIBPTH@ @LIBPOLARSSL@
+libeibnetmux_la_LDFLAGS = -version-info 2:0:0 @LIBPOLARSSL@
 
 pkginclude_HEADERS = enmx_lib.h
-noinst_HEADERS = enmx_lib.private.h
+noinst_HEADERS = enmx_lib.private.h pthcompat.h
 
 if WITH_AUTHENTICATION
 AUTH_MANUAL = 

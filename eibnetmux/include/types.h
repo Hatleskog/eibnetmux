@@ -22,7 +22,7 @@
 
 #include <stdint.h>
 
-#include <pth.h>
+#include "pthcompat.h"
 
 /*
  * enum constants

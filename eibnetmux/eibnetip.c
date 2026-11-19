@@ -35,7 +35,7 @@
 #include <net/if.h>
 #include <time.h>
 
-#include <pth.h>
+#include "include/pthcompat.h"
 
 #include "eibnetmux.h"
 #include "include/log.h"

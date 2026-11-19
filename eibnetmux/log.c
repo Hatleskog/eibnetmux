@@ -36,6 +36,7 @@
 #include <sys/socket.h>
 #include <sys/time.h>
 #include <netinet/in.h>
+#include <pthread.h>
 
 #include "eibnetmux.h"
 #include "include/log.h"
@@ -75,6 +76,7 @@ static char             *ringBuf = NULL;        // circular buffer of '\0' termi
 static size_t           ringSize = 0;
 static size_t           ringPos = 0;
 static int              ringWrapped = 0;
+static pthread_mutex_t  logLock = PTHREAD_MUTEX_INITIALIZER;   // serializes output & ring buffer
 
 static sLogModule       modMain             = { "Main" };
 static sLogModule       modConfig           = { "Config" };
@@ -389,8 +391,10 @@ static void vlog( void *l, unsigned int level, int msgid, const char *fmt, va_li
     body = &line[n];
     snprintf( body, sizeof( line ) - n, "%s - %d - %s - %s", levelName( level ), msgid, logGetName( l ), text );
 
+    pthread_mutex_lock( &logLock );
     if( logLevel & level ) logOutput( level, line, body );
     if( ringLevel & level ) ringAppend( line );
+    pthread_mutex_unlock( &logLock );
 }
 
 
@@ -422,6 +426,7 @@ void logDump( void *l )
     int                 loop;
 
     // banner and dump always go to the standard destination, regardless of log level
+    pthread_mutex_lock( &logLock );
     for( loop = 0; loop < 3; loop++ ) logOutput( zlogLevelInfo, banner[loop], banner[loop] );
     if( ringBuf != NULL && (ringWrapped || ringPos > 0) ) {
         pos = ringPos;
@@ -442,4 +447,5 @@ void logDump( void *l )
         }
     }
     for( loop = 3; loop < 6; loop++ ) logOutput( zlogLevelInfo, banner[loop], banner[loop] );
+    pthread_mutex_unlock( &logLock );
 }

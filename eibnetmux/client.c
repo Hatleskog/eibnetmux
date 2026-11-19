@@ -42,7 +42,7 @@
 #include <netdb.h>
 #include <errno.h>
 
-#include <pth.h>
+#include "include/pthcompat.h"
 
 #include "eibnetmux.h"
 #include "include/log.h"
