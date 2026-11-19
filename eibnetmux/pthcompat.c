@@ -392,11 +392,15 @@ static void *trampoline( void *arg )
     struct pthc_thread  *t = arg;
     void                *rc;
     char                name[16];
+    size_t              len;
 
     self_t = t;
     pthread_setcancelstate( PTHREAD_CANCEL_DISABLE, NULL );
     pthread_setcanceltype( PTHREAD_CANCEL_DEFERRED, NULL );
-    snprintf( name, sizeof( name ), "%s", t->name );
+    len = strlen( t->name );
+    if( len > sizeof( name ) - 1 ) len = sizeof( name ) - 1;     // kernel limit: 15 characters
+    memcpy( name, t->name, len );
+    name[len] = '\0';
     pthread_setname_np( pthread_self(), name );
 
     pthread_cleanup_push( thread_cleanup, t );
