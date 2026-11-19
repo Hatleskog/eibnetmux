@@ -77,6 +77,8 @@ static EIBNETIP_SUPPFAM_DIB *PrepareSupportedServicesDIB( void *system );
 
 // cEMI functions
 static void     cEMI_Mgmt_Server( void *system, uint8_t channelid, uint8_t *rcvdata, uint16_t rcvdatalen );
+static void     mgmtServerRequest( void *system, uint8_t connid, uint8_t *rcvdata, uint16_t rcvdatalen );
+static void     mgmtServerAck( void *system, uint8_t connid, EIBNETIP_COMMON_CONNECTION_HEADER *conn_head );
 
 
 /**
@@ -219,6 +221,17 @@ static void handleDeviceManagement( void *system, uint8_t *rcvdata, uint16_t rcv
             return;       // abort
         }
         conn = &clientcon[connid];
+    }
+
+    // server side (ETS/Calimero device management connection): own handling, see mgmtServerRequest()
+    if( system == EIBNETIP_SERVER ) {
+        if( req_head->servicetype == DEVICE_CONFIGURATION_REQUEST ) {
+            mgmtServerRequest( system, connid, rcvdata, rcvdatalen );
+            return;
+        } else if( req_head->servicetype == DEVICE_CONFIGURATION_ACK ) {
+            mgmtServerAck( system, connid, conn_head );
+            return;
+        }
     }
 
     switch( req_head->servicetype ) {
@@ -1170,58 +1183,316 @@ static void handleDisconnectResponse( void *system, uint8_t *rcvdata, uint16_t r
 }
 
 
+/*
+ * cEMI local device management server (2.0.7)
+ *
+ * KNX 03.06.03 (cEMI) 4.1.7 and 03.08.03 (KNXnet/IP device management).
+ * A DEVICE_MGMT connection (CRI 02 03) carries cEMI M_PropRead/M_PropWrite/M_Reset requests in
+ * DEVICE_CONFIGURATION_REQUESTs. Each request is acknowledged (DEVICE_CONFIGURATION_ACK) and answered
+ * with a DEVICE_CONFIGURATION_REQUEST carrying the .con, using the connection's own outbound sequence
+ * counter. The answer is sent without blocking the receiver thread; it is repeated once if the client
+ * does not acknowledge it within DEVICE_CONFIGURATION_REQUEST_TIMEOUT (10 s), then dropped.
+ * Until 2.0.6, every request got the same hardcoded M_PropRead.con (from an ETS3/N148 trace) with an
+ * uninitialised sequence counter, and the receiver thread blocked waiting for an ack it could not receive.
+ */
+#define MGMT_IOT_DEVICE             0x0000      // device object
+#define MGMT_IOT_CEMI_SERVER        0x0008      // cEMI server object
+#define MGMT_IOT_KNXNETIP           0x000B      // KNXnet/IP parameter object
+#define CEMI_ERR_OUT_OF_RANGE       0x01        // cEMI error codes (03.06.03 4.1.7.3.7.2)
+#define CEMI_ERR_READ_ONLY          0x05
+#define CEMI_ERR_VOID_DP            0x07        // property / object does not exist
+#define CEMI_ERR_INDEX_RANGE        0x09        // property index (SIX/NoE) out of range
+#define MGMT_MAX_VALUE              6
+#define MGMT_MAX_CEMI               (7 + MGMT_MAX_VALUE)
+
+typedef struct {
+    uint8_t     active;                 // a .con is waiting for the client's DEVICE_CONFIGURATION_ACK
+    uint8_t     repeated;
+    uint8_t     seq;
+    uint32_t    connectionid;
+    time_t      deadline;
+    uint16_t    len;
+    uint8_t     frame[sizeof( EIBNETIP_COMMON_CONNECTION_HEADER ) + MGMT_MAX_CEMI];
+} MGMT_PENDING;
+
+static MGMT_PENDING     mgmtPending[EIBNETIP_MAXCONNECTIONS +1];
+static int              mgmtTimerRunning = 0;
+
+/*
+ * property values (all properties have exactly one element)
+ * returns the value size, 0 if the object instance or property does not exist
+ */
+static int mgmtProperty( uint16_t iot, uint8_t oi, uint8_t pid, uint8_t *value, int *writable )
+{
+    *writable = 0;
+    if( oi != 1 ) return( 0 );
+    switch( iot ) {
+        case MGMT_IOT_DEVICE:
+            switch( pid ) {
+                case 1:     value[0] = 0x00; value[1] = 0x00; return( 2 );                     // PID_OBJECT_TYPE
+                case 11:    value[0] = CONFIG_SN0; value[1] = CONFIG_SN1; value[2] = CONFIG_SN2;  // PID_SERIAL_NUMBER (as in DESCRIPTION)
+                            value[3] = CONFIG_SN3; value[4] = CONFIG_SN4; value[5] = CONFIG_SN5; return( 6 );
+                case 56:    value[0] = 0x00; value[1] = 0x0F; return( 2 );                     // PID_MAX_APDULENGTH: 15
+            }
+            break;
+        case MGMT_IOT_CEMI_SERVER:
+            switch( pid ) {
+                case 1:     value[0] = 0x00; value[1] = 0x08; return( 2 );                     // PID_OBJECT_TYPE
+                case 51:    value[0] = 0x00; value[1] = 0x02; return( 2 );                     // PID_MEDIUM_TYPE: TP1
+                case 52:    value[0] = 0x00; *writable = 1; return( 1 );                       // PID_COMM_MODE: data link layer
+                case 53:    value[0] = 0x00; value[1] = 0x02; return( 2 );                     // PID_MEDIUM_AVAILABILITY: TP1
+                case 64:    value[0] = 0x00; value[1] = 0x01; return( 2 );                     // PID_COMM_MODES_SUPPORTED: data link layer
+            }
+            break;
+        case MGMT_IOT_KNXNETIP:
+            switch( pid ) {
+                case 1:     value[0] = 0x00; value[1] = 0x0B; return( 2 );                     // PID_OBJECT_TYPE
+                case 52:    value[0] = (clientcon[0].knxaddress >> 8) & 0xff;                   // PID_KNX_INDIVIDUAL_ADDRESS
+                            value[1] = clientcon[0].knxaddress & 0xff; return( 2 );
+            }
+            break;
+    }
+    return( 0 );
+}
+
+static void mgmtSendPending( void *system, uint8_t ch )
+{
+    eibNetIpSend( system, sock_eibserver, &eibcon[ch].hpai, DEVICE_CONFIGURATION_REQUEST, mgmtPending[ch].frame, mgmtPending[ch].len );
+}
+
+/*
+ * repeats an unacknowledged .con once after 10 s and drops it 10 s later
+ * runs only while something is pending
+ */
+static void *mgmtTimer( void *arg )
+{
+    MGMT_PENDING    *p;
+    time_t          now;
+    int             ch;
+    int             busy;
+
+    do {
+        pth_nap( pth_time( 1, 0 ));
+        now = time( NULL );
+        busy = 0;
+        for( ch = 1; ch <= EIBNETIP_MAXCONNECTIONS; ch++ ) {
+            p = &mgmtPending[ch];
+            if( !p->active ) continue;
+            if( eibcon[ch].channelid == 0 || eibcon[ch].connectionid != p->connectionid ) {
+                p->active = 0;                  // connection gone
+                continue;
+            }
+            if( now >= p->deadline ) {
+                if( !p->repeated ) {
+                    logDebug( EIBNETIP_SERVER, "cEMI mgmt: no ack for sequence %d on channel %d - repeating", p->seq, ch );
+                    p->repeated = 1;
+                    p->deadline = now + DEVICE_CONFIGURATION_REQUEST_TIMEOUT;
+                    mgmtSendPending( EIBNETIP_SERVER, ch );
+                } else {
+                    logDebug( EIBNETIP_SERVER, "cEMI mgmt: no ack for sequence %d on channel %d - dropped", p->seq, ch );
+                    p->active = 0;
+                    eibcon[ch].sequencecounter_sent++;
+                    continue;
+                }
+            }
+            busy = 1;
+        }
+    } while( busy );
+    mgmtTimerRunning = 0;
+    return( NULL );
+}
+
+/*
+ * send cEMI .con to the client in a DEVICE_CONFIGURATION_REQUEST
+ */
+static void mgmtSend( void *system, uint8_t ch, uint8_t *cemi, int cemilen )
+{
+    MGMT_PENDING                        *p = &mgmtPending[ch];
+    EIBNETIP_COMMON_CONNECTION_HEADER   *conn_head;
+    pth_attr_t                          attr;
+
+    if( p->active && p->connectionid == eibcon[ch].connectionid ) {
+        // client sent a new request before acknowledging our last answer: consider that one done
+        logDebug( system, "cEMI mgmt: sequence %d on channel %d superseded before ack", p->seq, ch );
+        eibcon[ch].sequencecounter_sent++;
+    }
+    conn_head = (EIBNETIP_COMMON_CONNECTION_HEADER *) p->frame;
+    conn_head->structlength     = sizeof( EIBNETIP_COMMON_CONNECTION_HEADER );
+    conn_head->channelid        = eibcon[ch].channelid;
+    conn_head->sequencecounter  = eibcon[ch].sequencecounter_sent;
+    conn_head->status           = E_NO_ERROR;
+    memcpy( &p->frame[sizeof( EIBNETIP_COMMON_CONNECTION_HEADER )], cemi, cemilen );
+    p->len          = sizeof( EIBNETIP_COMMON_CONNECTION_HEADER ) + cemilen;
+    p->seq          = eibcon[ch].sequencecounter_sent;
+    p->connectionid = eibcon[ch].connectionid;
+    p->repeated     = 0;
+    p->deadline     = time( NULL ) + DEVICE_CONFIGURATION_REQUEST_TIMEOUT;
+    p->active       = 1;
+    mgmtSendPending( system, ch );
+
+    if( !mgmtTimerRunning ) {
+        attr = pth_attr_new();
+        pth_attr_set( attr, PTH_ATTR_JOINABLE, FALSE );
+        pth_attr_set( attr, PTH_ATTR_NAME, "EIBnetMgmtTimer" );
+        if( pth_spawn( attr, mgmtTimer, NULL ) != NULL ) {
+            mgmtTimerRunning = 1;
+        } else {
+            logDebug( system, "cEMI mgmt: cannot start repeat timer" );
+        }
+        pth_attr_destroy( attr );
+    }
+}
+
+/*
+ * client acknowledged one of our DEVICE_CONFIGURATION_REQUESTs
+ */
+static void mgmtServerAck( void *system, uint8_t connid, EIBNETIP_COMMON_CONNECTION_HEADER *conn_head )
+{
+    EIBNETIP_CONNECTION *conn = &eibcon[connid];
+    MGMT_PENDING        *p = &mgmtPending[connid];
+
+    if( conn->channelid == 0 || conn_head->channelid != conn->channelid ) {
+        logDebug( system, "cEMI mgmt: ack for unknown channel %d - ignored", conn_head->channelid );
+        return;
+    }
+    if( !p->active || p->connectionid != conn->connectionid || conn_head->sequencecounter != p->seq ) {
+        logDebug( system, "cEMI mgmt: unexpected ack sequence %d on channel %d - ignored", conn_head->sequencecounter, connid );
+        return;
+    }
+    if( conn_head->status != E_NO_ERROR ) {
+        logDebug( system, "cEMI mgmt: ack with status 0x%02x on channel %d", conn_head->status, connid );
+    }
+    logDebug( system, "cEMI mgmt: ack sequence %d on channel %d", p->seq, connid );
+    p->active = 0;
+    conn->sequencecounter_sent++;
+    conn->lastHeartBeat = time( NULL );
+}
+
+/*
+ * DEVICE_CONFIGURATION_REQUEST from a client
+ * sequence check: expected -> ack and process; previous (our ack was lost) -> ack again, do not process;
+ * anything else -> discard without ack (03.08.03)
+ */
+static void mgmtServerRequest( void *system, uint8_t connid, uint8_t *rcvdata, uint16_t rcvdatalen )
+{
+    EIBNETIP_COMMON_CONNECTION_HEADER   ret_head;
+    EIBNETIP_COMMON_CONNECTION_HEADER   *conn_head;
+    EIBNETIP_CONNECTION                 *conn = &eibcon[connid];
+
+    if( rcvdatalen < sizeof( EIBNETIP_HEADER ) + sizeof( EIBNETIP_COMMON_CONNECTION_HEADER ) + 1 ) {
+        logDebug( system, "cEMI mgmt: request too short (%d bytes)", rcvdatalen );
+        return;
+    }
+    conn_head = (EIBNETIP_COMMON_CONNECTION_HEADER *) &rcvdata[sizeof( EIBNETIP_HEADER )];
+    if( conn->channelid == 0 || conn_head->channelid != conn->channelid ) {
+        logDebug( system, "cEMI mgmt: request for unknown channel %d - ignored", conn_head->channelid );
+        return;
+    }
+    if( conn_head->sequencecounter != conn->sequencecounter_rcv &&
+        conn_head->sequencecounter != (uint8_t)(conn->sequencecounter_rcv -1) ) {
+        logDebug( system, "cEMI mgmt: bad sequence counter 0x%02x, expected 0x%02x - discarded", conn_head->sequencecounter, conn->sequencecounter_rcv );
+        return;
+    }
+
+    ret_head.structlength    = sizeof( EIBNETIP_COMMON_CONNECTION_HEADER );
+    ret_head.channelid       = conn_head->channelid;
+    ret_head.sequencecounter = conn_head->sequencecounter;
+    ret_head.status          = E_NO_ERROR;
+    eibNetIpSend( system, sock_eibserver, &conn->hpai, DEVICE_CONFIGURATION_ACK, (uint8_t *) &ret_head, sizeof( EIBNETIP_COMMON_CONNECTION_HEADER ));
+    conn->lastHeartBeat = time( NULL );
+
+    if( conn_head->sequencecounter != conn->sequencecounter_rcv ) {
+        logDebug( system, "cEMI mgmt: repeated request %d acknowledged again, not processed", conn_head->sequencecounter );
+        return;
+    }
+    conn->sequencecounter_rcv++;
+    cEMI_Mgmt_Server( system, connid, &rcvdata[sizeof( EIBNETIP_HEADER )], rcvdatalen - sizeof( EIBNETIP_HEADER ));
+}
+
 /**
- * handle Management requests
+ * handle cEMI management requests (server only)
+ * rcvdata starts with the connection header
  **/
 static void cEMI_Mgmt_Server( void *system, uint8_t channelid, uint8_t *rcvdata, uint16_t rcvdatalen )
 {
-    EIBNETIP_COMMON_CONNECTION_HEADER       *conn_head;
-    CEMI_MGMT_MESSAGE                       *cemi;
-    EIBNETIP_HPAI                           hpai_data;
-    char                                    *request;
-    uint16_t                                request_length;
-    
+    uint8_t     *c;
+    int         clen;
+    uint8_t     reply[MGMT_MAX_CEMI];
+    int         replylen;
+    uint8_t     value[MGMT_MAX_VALUE];
+    int         size;
+    int         writable;
+    uint16_t    iot;
+    uint8_t     oi, pid, noe;
+    uint16_t    six;
+    uint8_t     error = 0;
+
     // on the client: do nothing
     if( system == EIBNETIP_CLIENT )
         return;
-    
-    request_length = sizeof( EIBNETIP_COMMON_CONNECTION_HEADER ) + sizeof( CEMI_MGMT_MESSAGE );
-    request = allocMemory( system, request_length, "CEMI Mgmt" );
-    
-    // prepare connection header
-    conn_head = (EIBNETIP_COMMON_CONNECTION_HEADER *) request;
-    conn_head->structlength    = sizeof( EIBNETIP_COMMON_CONNECTION_HEADER );
-    conn_head->channelid       = eibcon[channelid].channelid;
-    conn_head->status          = 0;
 
-    // prepare cEMI message
-    // from exchange of ETS 3.0 with Siemens N148/21:
-    //      from ETS:  fc 00 0b 01 01 10 45
-    //      from N148: fb 00 0b 01 01 00 45
-    // we mirror the message of the N148
-    cemi = (CEMI_MGMT_MESSAGE *) &request[sizeof( EIBNETIP_COMMON_CONNECTION_HEADER )];
-    cemi->mc      = M_PROP_READ_CON;
-    cemi->ioth    = 0x00;
-    cemi->iotl    = 0x0b;
-    cemi->oi      = 0x01;
-    cemi->pid     = 0x01;
-    cemi->noe_six = 0x4500;
-    cemi->data    = 0x00;
-    
-    // prepare receiver information
-    hpai_data.structlength = sizeof( EIBNETIP_HPAI );
-    hpai_data.hostprotocol = eibcon[channelid].hpai.hostprotocol;
-    hpai_data.ip           = eibcon[channelid].hpai.ip;
-    hpai_data.port         = eibcon[channelid].hpai.port;
-            
-    // finally, send device configuration management request
-    // there will be an acknowledge from the client but we don't care about it
-    // it will be received by our normal server receiver and then discarded
-    setupSignalling( system, channelid );
-    eibNetIpSendControl( system, &eibcon[channelid], &hpai_data, DEVICE_CONFIGURATION_REQUEST, (uint8_t *) request, request_length );
-    releaseSignalling( system, channelid );
-    
-    free( request );
+    if( rcvdatalen < 1 || rcvdata[0] > rcvdatalen ) return;
+    c    = &rcvdata[rcvdata[0]];                    // skip connection header (structlength)
+    clen = rcvdatalen - rcvdata[0];
+    if( clen < 1 ) return;
+
+    switch( c[0] ) {
+        case M_PROP_READ_REQ:
+        case M_PROP_WRITE_REQ:
+            if( clen < 7 ) {
+                logDebug( system, "cEMI mgmt: message 0x%02x too short (%d bytes) - ignored", c[0], clen );
+                return;
+            }
+            iot = (c[1] << 8) | c[2];
+            oi  = c[3];
+            pid = c[4];
+            noe = c[5] >> 4;
+            six = ((c[5] & 0x0f) << 8) | c[6];
+            size = mgmtProperty( iot, oi, pid, value, &writable );
+            memcpy( &reply[1], &c[1], 6 );              // echo IOT, OI, PID, NoE, SIX
+            replylen = 7;
+            if( c[0] == M_PROP_READ_REQ ) {
+                reply[0] = M_PROP_READ_CON;
+                if( size == 0 ) {
+                    error = CEMI_ERR_VOID_DP;
+                } else if( six == 0 ) {
+                    // element 0: current number of elements
+                    reply[5] = (1 << 4) | (c[5] & 0x0f);
+                    reply[replylen++] = 0x00;
+                    reply[replylen++] = 0x01;
+                } else if( noe == 0 || six + noe - 1 > 1 ) {
+                    error = CEMI_ERR_INDEX_RANGE;
+                } else {
+                    memcpy( &reply[replylen], value, size );
+                    replylen += size;
+                }
+            } else {
+                reply[0] = M_PROP_WRITE_CON;
+                if( size == 0 ) {
+                    error = CEMI_ERR_VOID_DP;
+                } else if( !writable ) {
+                    error = CEMI_ERR_READ_ONLY;
+                } else if( noe != 1 || six != 1 || clen != 7 + size ) {
+                    error = CEMI_ERR_INDEX_RANGE;
+                } else if( memcmp( &c[7], value, size ) != 0 ) {
+                    error = CEMI_ERR_OUT_OF_RANGE;      // only the current value is accepted
+                }
+            }
+            if( error != 0 ) {
+                reply[5] = c[5] & 0x0f;                 // NoE = 0, SIX echoed
+                reply[replylen++] = error;
+            }
+            logDebug( system, "cEMI mgmt: %s IOT %d OI %d PID %d NoE %d SIX %d -> %s 0x%02x", (c[0] == M_PROP_READ_REQ) ? "M_PropRead.req" : "M_PropWrite.req",
+                      iot, oi, pid, noe, six, (error != 0) ? "error" : "ok", error );
+            mgmtSend( system, channelid, reply, replylen );
+            break;
+        case M_RESET_REQ:
+            logDebug( system, "cEMI mgmt: M_Reset.req ignored (nothing is reset)" );
+            break;
+        default:
+            logDebug( system, "cEMI mgmt: unsupported message code 0x%02x - ignored", c[0] );
+            break;
+    }
 }
 
 
