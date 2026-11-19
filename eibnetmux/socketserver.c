@@ -219,6 +219,7 @@ static void socketClearConnection( uint8_t socketid )
         return;
     }
     
+    tcForgetOwner( THIS_MODULE, socketcon[socketid].connectionid );     // 2.0.9
     socketcon[socketid].connectionid         = 0;
     socketcon[socketid].socket               = 0;
     socketcon[socketid].type                 = 0;
@@ -558,6 +559,7 @@ void *SocketHandler( void *arg )
     int                 sock;
     unsigned char       *buf;
     unsigned char       *buf_ind;
+    int                 tc;
     ssize_t             bytes_read;
     uint16_t            len;
     uint16_t            maxlen = 1;     // this value is wrong but required to keep the compiler happy
@@ -1359,19 +1361,31 @@ void *SocketHandler( void *arg )
                 free( buf );
             }
             */
-            buf_ind = eibNetModifyRequest( THIS_MODULE, buf,
-                                           sizeof( EIBNETIP_HEADER ) + sizeof( EIBNETIP_COMMON_CONNECTION_HEADER ) + sizeof( CEMIFRAME ) -17 + cemiframe->length,
-                                           L_DATA_IND );
+            // transport connection ownership (2.0.9): see tcOutgoing()
+            tc = tcOutgoing( THIS_MODULE, socketcon[socketid].connectionid, cemiframe, 10 + cemiframe->length );
+            if( tc == TC_DROP ) {
+                free( buf );
+                buf = NULL;
+                continue;
+            }
+            buf_ind = NULL;
+            if( tc == TC_UNCHANGED ) {
+                buf_ind = eibNetModifyRequest( THIS_MODULE, buf,
+                                               sizeof( EIBNETIP_HEADER ) + sizeof( EIBNETIP_COMMON_CONNECTION_HEADER ) + sizeof( CEMIFRAME ) -17 + cemiframe->length,
+                                               L_DATA_IND );
+            }
             logDebug( THIS_MODULE, "Connection %d: Forward L_DATA_REQ to EIBnet/IP client", socketcon[socketid].connectionid );
             queueAddRequest( THIS_MODULE, buf,
                              sizeof( EIBNETIP_HEADER ) + sizeof( EIBNETIP_COMMON_CONNECTION_HEADER ) + sizeof( CEMIFRAME ) -17 + cemiframe->length,
                              queueTypeClients, 0 );
             pth_cond_notify( &condQueueClient, TRUE );
-            logDebug( THIS_MODULE, "Connection %d: Send L_DATA_IND to all other connected clients", socketcon[socketid].connectionid );
-            queueAddRequest( THIS_MODULE, buf_ind,
-                             sizeof( EIBNETIP_HEADER ) + sizeof( EIBNETIP_COMMON_CONNECTION_HEADER ) + sizeof( CEMIFRAME ) -17 + cemiframe->length,
-                             queueTypeServers | queueTypeExcludeSocket, socketcon[socketid].connectionid );
-            pth_cond_notify( &condQueueServer, TRUE );
+            if( buf_ind != NULL ) {
+                logDebug( THIS_MODULE, "Connection %d: Send L_DATA_IND to all other connected clients", socketcon[socketid].connectionid );
+                queueAddRequest( THIS_MODULE, buf_ind,
+                                 sizeof( EIBNETIP_HEADER ) + sizeof( EIBNETIP_COMMON_CONNECTION_HEADER ) + sizeof( CEMIFRAME ) -17 + cemiframe->length,
+                                 queueTypeServers | queueTypeExcludeSocket, socketcon[socketid].connectionid );
+                pth_cond_notify( &condQueueServer, TRUE );
+            }
             buf = NULL;     // allocate a new buffer, previous will be freed by removeRequestFromQueue()
         }
     }
@@ -1508,6 +1522,9 @@ void *SocketFromBusForward( void *arg )
                                             // must come from specific device
                                             // could also check, if it is addressed to us
                                             forward = false;                // no packets forwarded
+                                        } else if( pQueue->tc_owner != 0 && pQueue->tc_owner != socketcon[loop].connectionid ) {
+                                            // transport connection opened by another client (2.0.9)
+                                            forward = false;
                                         }
                                         ptr = (unsigned char *)cemiframe;
                                         rsp_header.status = SOCKET_STAT_PASSTHROUGH;

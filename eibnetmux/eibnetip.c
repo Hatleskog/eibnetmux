@@ -405,7 +405,10 @@ static int handleTunneling( void *system, uint8_t *rcvdata, uint16_t rcvdatalen,
                  * client only forwards L_DATA_IND requests and puts them on server queue
                  */
                 if( cemiframe->code == L_DATA_IND ) {
-                    queueAddRequest( system, rcvdata, rcvdatalen, queueTypeServers, 0 );
+                    // connection-oriented frames from a device to the tunnel address: only to the client that
+                    // opened the transport connection (2.0.9)
+                    queueAddRequestOwner( system, rcvdata, rcvdatalen, queueTypeServers, 0,
+                                          tcIncoming( system, cemiframe, rcvdatalen - sizeof( EIBNETIP_HEADER ) - sizeof( EIBNETIP_COMMON_CONNECTION_HEADER )));
                     pth_cond_notify( &condQueueServer, TRUE );
                     keep_buffer = TRUE;
                 } else { 
@@ -421,17 +424,32 @@ static int handleTunneling( void *system, uint8_t *rcvdata, uint16_t rcvdatalen,
                 if( cemiframe->code == L_DATA_REQ ) {
                     unsigned char   *buf_con = NULL;
                     unsigned char   *buf_ind = NULL;
+                    int             tc;
                     
+                    // transport connection ownership (2.0.9): connection-oriented frames are not copied to the other
+                    // clients; frames to a device owned by another client or to the tunnel address are not forwarded
+                    tc = tcOutgoing( system, eibcon[connid].connectionid, cemiframe, rcvdatalen - sizeof( EIBNETIP_HEADER ) - sizeof( EIBNETIP_COMMON_CONNECTION_HEADER ));
+                    if( tc == TC_DROP ) {
+                        buf_con = eibNetModifyRequest( system, rcvdata, rcvdatalen, L_DATA_CON );
+                        logDebug( system, "Connection %d: Not forwarded, reply with L_DATA_CON", connid );
+                        queueAddRequest( system, buf_con, rcvdatalen, queueTypeOriginator, connid );
+                        pth_cond_notify( &condQueueServer, TRUE );
+                        return( 0 );        // rcvdata was not queued: caller keeps the buffer
+                    }
                     buf_con = eibNetModifyRequest( system, rcvdata, rcvdatalen, L_DATA_CON );
-                    buf_ind = eibNetModifyRequest( system, rcvdata, rcvdatalen, L_DATA_IND );
+                    if( tc == TC_UNCHANGED ) {
+                        buf_ind = eibNetModifyRequest( system, rcvdata, rcvdatalen, L_DATA_IND );
+                    }
                     
                     logDebug( system, "Connection %d: Forward L_DATA_REQ to EIBnet/IP client", connid );
                     queueAddRequest( system, rcvdata, rcvdatalen, queueTypeClients, 0 );
                     pth_cond_notify( &condQueueClient, TRUE );
                     logDebug( system, "Connection %d: Reply with L_DATA_CON", connid );
                     queueAddRequest( system, buf_con, rcvdatalen, queueTypeOriginator, connid );
-                    logDebug( system, "Connection %d: Send L_DATA_IND to all connected clients (except itself)", connid );
-                    queueAddRequest( system, buf_ind, rcvdatalen, queueTypeServers | queueTypeExcludeEibnet, connid );
+                    if( buf_ind != NULL ) {
+                        logDebug( system, "Connection %d: Send L_DATA_IND to all connected clients (except itself)", connid );
+                        queueAddRequest( system, buf_ind, rcvdatalen, queueTypeServers | queueTypeExcludeEibnet, connid );
+                    }
                     pth_cond_notify( &condQueueServer, TRUE );
                 } else if( cemiframe->code == L_DATA_IND ) {
                     logDebug( system, "Connection %d: Forward L_DATA_IND", connid );

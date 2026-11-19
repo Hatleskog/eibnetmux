@@ -183,6 +183,7 @@ typedef struct _EIBNETIP_QUEUE {
     uint32_t        active;                 // number of threads working on this queue item
     uint32_t        exclude_socket;         // don't send request to this socket client
     uint32_t        exclude_EIBD;           // don't send request to this EIBD client
+    uint32_t        tc_owner;               // != 0: connection-oriented frame for this connection id only (2.0.9)
     pth_mutex_t     mtxQueueItem;           // mutex to guarantee exclusive access to this queue item
     struct _EIBNETIP_QUEUE  *prev;          // pointer to prev tunnel request packet
     struct _EIBNETIP_QUEUE  *next;          // pointer to next tunnel request packet
@@ -227,6 +228,18 @@ extern int              queueCount( eQueueType type, unsigned int param );
 extern EIBNETIP_QUEUE * queueMarkDone( void *module, EIBNETIP_QUEUE *pQueue, eQueueType type );
 extern EIBNETIP_QUEUE * queueRemoveRequest( void *module, EIBNETIP_QUEUE *pQueue, eQueueType type );
 extern void             queueAddRequest( void *module, unsigned char *buf, int len, eQueueType type, unsigned int originator );
+extern void             queueAddRequestOwner( void *module, unsigned char *buf, int len, eQueueType type, unsigned int originator, uint32_t owner );
+
+/*
+ * transport connection ownership (2.0.9, common.c)
+ */
+#define TC_UNCHANGED            0       // not a connection-oriented frame: forward as before
+#define TC_FORWARD              1       // connection-oriented: forward to the bus, no L_DATA_IND copy to other local clients
+#define TC_DROP                 2       // connection-oriented: do not forward (device owned by another client / tunnel address)
+#define TC_OWNER_TIMEOUT        15      // seconds without traffic after which a transport connection owner is forgotten
+extern int              tcOutgoing( void *module, uint32_t connectionid, CEMIFRAME *cemi, int cemilen );
+extern uint32_t         tcIncoming( void *module, CEMIFRAME *cemi, int cemilen );
+extern void             tcForgetOwner( void *module, uint32_t connectionid );
 
 
 /*

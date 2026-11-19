@@ -292,6 +292,16 @@ EIBNETIP_QUEUE * queueRemoveRequest( void *module, EIBNETIP_QUEUE *pQueue, eQueu
  */
 void queueAddRequest( void *module, unsigned char *buf, int len, eQueueType type, unsigned int originator )
 {
+    queueAddRequestOwner( module, buf, len, type, originator, 0 );
+}
+
+/*
+ * as queueAddRequest(), but owner != 0 (connection id, see tcIncoming()) restricts delivery to the local
+ * servers' connections to that connection (2.0.9): EIBnet/IP server connections other than the owner are not
+ * marked pending, the socket server only passes it to the owner (tc_owner)
+ */
+void queueAddRequestOwner( void *module, unsigned char *buf, int len, eQueueType type, unsigned int originator, uint32_t owner )
+{
     EIBNETIP_QUEUE  *pQueue;
     connmask_t      pending_eibnet = 0;
     clientmask_t    pending_client = 0;
@@ -347,6 +357,22 @@ void queueAddRequest( void *module, unsigned char *buf, int len, eQueueType type
         }
     }
     
+    // transport connection owner: only this connection gets the frame (2.0.9)
+    if( owner != 0 && (pending_channels & queueModuleServer) ) {
+        connmask_t  mask = 0;
+        int         ch;
+
+        for( ch = 1; ch <= EIBNETIP_MAXCONNECTIONS; ch++ ) {
+            if( eibcon[ch].channelid != 0 && eibcon[ch].connectionid == owner ) {
+                mask = ((connmask_t)1 << ch);
+            }
+        }
+        pending_eibnet &= mask;
+        if( pending_eibnet == 0 ) {
+            pending_channels &= ~queueModuleServer;
+        }
+    }
+
     // don't add to queue if it won't be forwarded anyway
     if( pending_client == 0 && pending_eibnet == 0 && pending_channels == 0 ) {
         logDebug( module, "No connections to forward request to - don't add it to queue" );
@@ -366,6 +392,7 @@ void queueAddRequest( void *module, unsigned char *buf, int len, eQueueType type
     pQueue->pending_channels = pending_channels;
     pQueue->exclude_socket   = exclude_socket;
     pQueue->exclude_EIBD     = exclude_EIBD;
+    pQueue->tc_owner         = owner;
     
     // append entry to queue
     pth_mutex_acquire( &mtxQueueMgmt, FALSE, NULL );

@@ -72,6 +72,8 @@ void eibNetClearConnection( EIBNETIP_CONNECTION *conn, int init )
     if( conn == NULL ) {
         return;
     }
+
+    tcForgetOwner( NULL, conn->connectionid );     // its transport connections end with it (2.0.9)
     
     conn->connectionid         = 0;
     conn->channelid            = 0;
@@ -331,4 +333,187 @@ void eibNetDistribute( void *system, EIBNETIP_QUEUE *pQueue, uint8_t connid )
     }
 
     free( request );
+}
+
+
+/*
+ * transport connection ownership (2.0.9)
+ *
+ * All local clients (EIBnet/IP server connections, socket server passthrough connections) share one individual
+ * address on the bus: the address of eibnetmux's tunnel to the interface. A KNX transport connection (T_Connect,
+ * T_Data_Connected, T_ACK/T_NAK, T_Disconnect; KNX 03.03.04) that one client (ETS) opens to device D was copied to
+ * all other clients, and the device's answers to the tunnel address went to everyone. A client that did not open
+ * the connection (Calimero/openHAB) answered with T_Disconnect to D (or to the tunnel address), so D dropped ETS's
+ * connection ("device could not be found", "authentication failed").
+ *
+ * Rules:
+ * - a client's T_Connect to D makes it the owner of D (replacing any previous owner)
+ * - connection-oriented frames from a client are forwarded to the bus but no longer copied (L_DATA_IND) to the
+ *   other local clients; frames to D from a client that is not the owner while D has one are not forwarded;
+ *   connection-oriented frames to the tunnel address itself are not forwarded (the sender still gets its L_DATA_CON)
+ * - connection-oriented frames from D to the tunnel address go only to the owner of D (all clients without owner)
+ * - the owner is forgotten on T_Disconnect from the owner or from D, when the owner's connection closes, or after
+ *   TC_OWNER_TIMEOUT seconds without traffic (the KNX transport layer itself gives up after 6 s)
+ * Group, broadcast and connectionless individual frames are not affected.
+ */
+#define TC_OWNER_ENTRIES    32
+
+typedef struct {
+    uint16_t    device;                     // individual address of the remote device (host order)
+    uint32_t    owner;                      // connection id of the local client that opened the connection, 0 = free
+    time_t      last;                       // last frame of this transport connection
+} TC_OWNER;
+
+static TC_OWNER     tcOwners[TC_OWNER_ENTRIES];
+
+static int tcConnectionOriented( CEMIFRAME *cemi, int cemilen )
+{
+    if( cemilen < 10 || cemi->zero != 0 ) {
+        return( 0 );                        // too short or additional info present: leave unchanged
+    }
+    if( cemi->ntwrk & EIB_DAF_GROUP ) {
+        return( 0 );                        // group / broadcast
+    }
+    // TPCI bit 7: control (T_Connect 0x80, T_Disconnect 0x81, T_ACK 0xc2, T_NAK 0xc3), bit 6: numbered (T_Data_Connected)
+    return( (cemi->tpci & 0xc0) != 0 );
+}
+
+static const char *tcName( uint8_t tpci )
+{
+    if( (tpci & 0xc0) == 0x40 ) return( "T_Data_Connected" );
+    switch( tpci & 0xc3 ) {
+        case 0x80:  return( "T_Connect" );
+        case 0x81:  return( "T_Disconnect" );
+        case 0xc2:  return( "T_ACK" );
+        case 0xc3:  return( "T_NAK" );
+    }
+    return( "T_Control" );
+}
+
+#define TC_IS_CONNECT(t)        (((t) & 0xc3) == 0x80)
+#define TC_IS_DISCONNECT(t)     (((t) & 0xc3) == 0x81)
+#define TC_ADDR(a)              ((a) >> 12), (((a) >> 8) & 0x0f), ((a) & 0xff)
+
+static TC_OWNER *tcFind( void *module, uint16_t device, time_t now )
+{
+    TC_OWNER    *found = NULL;
+    int         loop;
+
+    for( loop = 0; loop < TC_OWNER_ENTRIES; loop++ ) {
+        if( tcOwners[loop].owner == 0 ) {
+            continue;
+        }
+        if( tcOwners[loop].last + TC_OWNER_TIMEOUT < now ) {
+            logDebug( module, "Transport connection owner of %d.%d.%d (connection %d) expired", TC_ADDR( tcOwners[loop].device ), tcOwners[loop].owner );
+            tcOwners[loop].owner = 0;
+        } else if( tcOwners[loop].device == device ) {
+            found = &tcOwners[loop];
+        }
+    }
+    return( found );
+}
+
+/*
+ * connection-oriented frame from local client 'connectionid' to the bus
+ * returns TC_UNCHANGED, TC_FORWARD or TC_DROP
+ */
+int tcOutgoing( void *module, uint32_t connectionid, CEMIFRAME *cemi, int cemilen )
+{
+    TC_OWNER    *entry;
+    uint16_t    device;
+    uint32_t    previous;
+    time_t      now;
+    int         loop;
+
+    if( !tcConnectionOriented( cemi, cemilen )) {
+        return( TC_UNCHANGED );
+    }
+    device = ntohs( cemi->daddr );
+    if( device == clientcon[0].knxaddress ) {
+        logDebug( module, "Connection %d: %s to the tunnel address %d.%d.%d dropped", connectionid, tcName( cemi->tpci ), TC_ADDR( device ));
+        return( TC_DROP );
+    }
+    now = time( NULL );
+    entry = tcFind( module, device, now );
+    if( TC_IS_CONNECT( cemi->tpci )) {
+        if( entry == NULL ) {
+            for( loop = 0; loop < TC_OWNER_ENTRIES && entry == NULL; loop++ ) {
+                if( tcOwners[loop].owner == 0 ) entry = &tcOwners[loop];
+            }
+            if( entry == NULL ) {
+                entry = &tcOwners[0];       // table full: reuse the oldest entry
+                for( loop = 1; loop < TC_OWNER_ENTRIES; loop++ ) {
+                    if( tcOwners[loop].last < entry->last ) entry = &tcOwners[loop];
+                }
+            }
+        }
+        previous      = (entry->device == device) ? entry->owner : 0;
+        entry->device = device;
+        entry->owner  = connectionid;
+        entry->last   = now;
+        if( previous != 0 && previous != connectionid ) {
+            logDebug( module, "Connection %d: T_Connect to %d.%d.%d - takes over transport connection from connection %d", connectionid, TC_ADDR( device ), previous );
+        } else {
+            logDebug( module, "Connection %d: T_Connect to %d.%d.%d - transport connection owner", connectionid, TC_ADDR( device ));
+        }
+        return( TC_FORWARD );
+    }
+    if( entry != NULL && entry->owner != connectionid ) {
+        logDebug( module, "Connection %d: %s to %d.%d.%d dropped - transport connection belongs to connection %d", connectionid, tcName( cemi->tpci ), TC_ADDR( device ), entry->owner );
+        return( TC_DROP );
+    }
+    if( entry != NULL ) {
+        entry->last = now;
+        if( TC_IS_DISCONNECT( cemi->tpci )) {
+            entry->owner = 0;
+            logDebug( module, "Connection %d: T_Disconnect to %d.%d.%d - transport connection closed", connectionid, TC_ADDR( device ));
+        }
+    }
+    return( TC_FORWARD );
+}
+
+/*
+ * frame from the bus (L_DATA_IND from the interface)
+ * returns the connection id of the only local client that may get it, 0 = all (as before)
+ */
+uint32_t tcIncoming( void *module, CEMIFRAME *cemi, int cemilen )
+{
+    TC_OWNER    *entry;
+    uint16_t    device;
+    uint32_t    owner;
+
+    if( !tcConnectionOriented( cemi, cemilen ) || ntohs( cemi->daddr ) != clientcon[0].knxaddress ) {
+        return( 0 );
+    }
+    device = ntohs( cemi->saddr );
+    entry = tcFind( module, device, time( NULL ));
+    if( entry == NULL ) {
+        return( 0 );
+    }
+    owner = entry->owner;
+    entry->last = time( NULL );
+    if( TC_IS_DISCONNECT( cemi->tpci )) {
+        entry->owner = 0;
+        logDebug( module, "T_Disconnect from %d.%d.%d - transport connection of connection %d closed", TC_ADDR( device ), owner );
+    } else {
+        logDebug( module, "%s from %d.%d.%d only to connection %d", tcName( cemi->tpci ), TC_ADDR( device ), owner );
+    }
+    return( owner );
+}
+
+/*
+ * local client connection closed
+ */
+void tcForgetOwner( void *module, uint32_t connectionid )
+{
+    int         loop;
+
+    if( connectionid == 0 ) {
+        return;
+    }
+    for( loop = 0; loop < TC_OWNER_ENTRIES; loop++ ) {
+        if( tcOwners[loop].owner == connectionid ) {
+            tcOwners[loop].owner = 0;
+        }
+    }
 }
