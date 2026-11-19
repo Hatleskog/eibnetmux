@@ -1407,7 +1407,7 @@ void *SocketFromBusForward( void *arg )
 
     // check if we have been started more than once
     pth_mutex_acquire( &mtxSocketForwarder, FALSE, NULL );
-    if( tid_frombus != 0 ) {
+    if( tid_frombus != 0 && tid_frombus != pth_self() ) {
         logWarning( THIS_MODULE, msgSocketThreadTwice );
     }
     tid_frombus = pth_self();
@@ -1641,7 +1641,8 @@ void *SocketTCP( void *arg )
     if( tid_frombus == 0 ) {
         pth_attr_set( thread_attr, PTH_ATTR_JOINABLE, FALSE );
         pth_attr_set( thread_attr, PTH_ATTR_NAME, "SocketFromBusForward" );
-        if( pth_spawn( thread_attr, SocketFromBusForward, NULL ) == NULL ) {
+        // remember the thread right away, so that the TCP and the unix socket server never both start one
+        if( (tid_frombus = pth_spawn( thread_attr, SocketFromBusForward, NULL )) == NULL ) {
             logFatal( THIS_MODULE, msgInitThread );
             Shutdown();
         }
@@ -1794,7 +1795,8 @@ void *SocketUnix( void *arg )
     if( tid_frombus == 0 ) {
         pth_attr_set( thread_attr, PTH_ATTR_JOINABLE, FALSE );
         pth_attr_set( thread_attr, PTH_ATTR_NAME, "SocketFromBusForward" );
-        if( pth_spawn( thread_attr, SocketFromBusForward, NULL ) == NULL ) {
+        // remember the thread right away, so that the TCP and the unix socket server never both start one
+        if( (tid_frombus = pth_spawn( thread_attr, SocketFromBusForward, NULL )) == NULL ) {
             logFatal( THIS_MODULE, msgInitThread );
             Shutdown();
         }
