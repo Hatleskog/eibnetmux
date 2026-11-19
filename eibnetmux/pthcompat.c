@@ -7,9 +7,10 @@
  *  - one FIFO-fair run token (ticket lock); a thread runs eibnetmux code only
  *    while it holds the token, which reproduces Pth's cooperative scheduling
  *  - the token is released only where Pth would switch threads
- *  - pth_abort() is implemented with deferred cancellation; cancellation is
- *    only enabled while a thread waits without the token, and an aborted thread
- *    never executes eibnetmux code again
+ *  - pth_abort() does not use pthread_cancel(): it sets a flag and wakes the
+ *    target (a private real-time signal interrupts ppoll(), condition waits are
+ *    broadcast); the target leaves its wait, takes the token and exits with
+ *    pthread_exit(), so an aborted thread never executes eibnetmux code again
  *  - mutexes held by a terminating thread are released (as Pth does)
  *
  * This program is free software; you can redistribute it and/or modify
@@ -49,6 +50,7 @@ struct pthc_thread {
     int                 has_token;
     int                 in_list;
     pth_mutex_t         *owned;             /* pth mutexes currently held */
+    pthread_cond_t      *wait_cv;           /* condition waited on without the token (gm) */
     char                name[40];
     struct pthc_thread  *next;
 };
@@ -72,6 +74,7 @@ static struct pthc_thread   *thread_list = NULL;
 static long                 thread_count = 0;
 static int                  initialized = 0;
 static sigset_t             managed_signals;                    /* always blocked, handled by pth_sigwait() */
+static int                  wake_sig;                           /* private signal used by pth_abort() to interrupt ppoll() */
 static __thread struct pthc_thread *self_t = NULL;
 
 
@@ -153,7 +156,7 @@ static void owned_remove( struct pthc_thread *t, pth_mutex_t *m )
 
 
 /*
- * thread termination (normal return, pth_exit, pth_abort or cancellation)
+ * thread termination (normal return, pth_exit or pth_abort)
  */
 static void thread_cleanup( void *arg )
 {
@@ -177,13 +180,6 @@ static void thread_cleanup( void *arg )
 
     self_t = NULL;
     free( t );
-}
-
-
-static void gm_unlock_cleanup( void *arg )
-{
-    (void)arg;
-    pthread_mutex_unlock( &gm );
 }
 
 
@@ -218,17 +214,52 @@ static void run_release( void )
 static void blocking_begin( void )
 {
     run_release();
-    pthread_setcancelstate( PTHREAD_CANCEL_ENABLE, NULL );
-    pthread_testcancel();
 }
 
 static void blocking_end( void )
 {
     int     saved_errno = errno;
 
-    pthread_setcancelstate( PTHREAD_CANCEL_DISABLE, NULL );
-    run_acquire();
+    run_acquire();          /* exits here if the thread was aborted meanwhile */
     errno = saved_errno;
+}
+
+
+/* has pth_abort() been called for the current thread? (called without the token) */
+static int abort_pending( void )
+{
+    int     rc;
+
+    if( self_t == NULL ) return( 0 );
+    pthread_mutex_lock( &gm );
+    rc = self_t->aborted;
+    pthread_mutex_unlock( &gm );
+    return( rc );
+}
+
+
+/*
+ * ppoll() that can be interrupted by pth_abort()
+ * wake_sig stays blocked except inside ppoll(), so a wake-up sent after the
+ * abort_pending() check is not lost: ppoll() returns EINTR immediately
+ * timeout_ms < 0: no timeout; returns like poll(), -1/EINTR on abort
+ */
+static int ppoll_abortable( struct pollfd *fds, nfds_t nfds, int timeout_ms )
+{
+    sigset_t        mask;
+    struct timespec ts;
+
+    if( abort_pending()) {
+        errno = EINTR;
+        return( -1 );
+    }
+    pthread_sigmask( SIG_SETMASK, NULL, &mask );
+    sigdelset( &mask, wake_sig );
+    if( timeout_ms >= 0 ) {
+        ts.tv_sec = timeout_ms / 1000;
+        ts.tv_nsec = (long)(timeout_ms % 1000) * 1000000L;
+    }
+    return( ppoll( fds, nfds, (timeout_ms >= 0) ? &ts : NULL, &mask ));
 }
 
 
@@ -238,22 +269,26 @@ static void blocking_end( void )
  */
 static int wait_cond( pthread_cond_t *cv, const struct timespec *deadline )
 {
-    int     rc;
+    int     rc = 0;
 
     pthread_mutex_lock( &gm );
-    if( self_t != NULL ) self_t->has_token = 0;
-    turn_give_locked();
-    pthread_setcancelstate( PTHREAD_CANCEL_ENABLE, NULL );
-    pthread_cleanup_push( gm_unlock_cleanup, NULL );
-    if( deadline != NULL ) {
-        rc = pthread_cond_timedwait( cv, &gm, deadline );
-    } else {
-        rc = pthread_cond_wait( cv, &gm );
+    if( self_t != NULL ) {
+        self_t->has_token = 0;
+        self_t->wait_cv = cv;           /* pth_abort() broadcasts it */
     }
-    pthread_cleanup_pop( 0 );
-    pthread_setcancelstate( PTHREAD_CANCEL_DISABLE, NULL );
+    turn_give_locked();
+    if( self_t == NULL || !self_t->aborted ) {
+        if( deadline != NULL ) {
+            rc = pthread_cond_timedwait( cv, &gm, deadline );
+        } else {
+            rc = pthread_cond_wait( cv, &gm );
+        }
+    }
     turn_take_locked();
-    if( self_t != NULL ) self_t->has_token = 1;
+    if( self_t != NULL ) {
+        self_t->wait_cv = NULL;
+        self_t->has_token = 1;
+    }
     pthread_mutex_unlock( &gm );
     check_aborted();
     return( rc );
@@ -263,9 +298,16 @@ static int wait_cond( pthread_cond_t *cv, const struct timespec *deadline )
 /*
  * library control
  */
+static void wake_handler( int sig )
+{
+    (void)sig;          /* only interrupts ppoll() of an aborted thread */
+}
+
+
 int pth_init( void )
 {
     struct pthc_thread  *t;
+    struct sigaction    sa;
 
     if( initialized ) return( TRUE );
     initialized = 1;
@@ -275,6 +317,12 @@ int pth_init( void )
     sigaddset( &managed_signals, SIGTERM );
     sigaddset( &managed_signals, SIGUSR1 );
     sigaddset( &managed_signals, SIGUSR2 );
+    wake_sig = SIGRTMIN;
+    memset( &sa, 0, sizeof( sa ));
+    sa.sa_handler = wake_handler;       /* no SA_RESTART: interrupts ppoll() */
+    sigemptyset( &sa.sa_mask );
+    sigaction( wake_sig, &sa, NULL );
+    sigaddset( &managed_signals, wake_sig );
     pthread_sigmask( SIG_BLOCK, &managed_signals, NULL );       /* inherited by all threads */
 
     t = calloc( 1, sizeof( struct pthc_thread ));
@@ -496,7 +544,8 @@ int pth_abort( pth_t t )
         return( FALSE );
     }
     t->aborted = 1;
-    pthread_cancel( t->tid );
+    if( t->wait_cv != NULL ) pthread_cond_broadcast( t->wait_cv );
+    pthread_kill( t->tid, wake_sig );   /* t is still in the list, so it has not exited */
     pthread_mutex_unlock( &gm );
     return( TRUE );
 }
@@ -594,12 +643,26 @@ static int ms_until( pth_event_t ev )
 
 static int sleep_released( struct timespec *req )
 {
-    int     rc;
+    struct timespec end, now;
+    long long       ms;
 
+    clock_gettime( CLOCK_MONOTONIC, &end );
+    end.tv_sec += req->tv_sec;
+    end.tv_nsec += req->tv_nsec;
+    while( end.tv_nsec >= 1000000000L ) {
+        end.tv_sec++;
+        end.tv_nsec -= 1000000000L;
+    }
     blocking_begin();
-    while( (rc = nanosleep( req, req )) == -1 && errno == EINTR ) ;
+    for( ;; ) {
+        clock_gettime( CLOCK_MONOTONIC, &now );
+        ms = (long long)(end.tv_sec - now.tv_sec) * 1000 + (end.tv_nsec - now.tv_nsec + 999999) / 1000000;
+        if( ms <= 0 ) break;
+        if( ms > INT_MAX ) ms = INT_MAX;
+        if( ppoll_abortable( NULL, 0, (int)ms ) == -1 && errno == EINTR && abort_pending()) break;
+    }
     blocking_end();
-    return( rc );
+    return( 0 );
 }
 
 
@@ -696,7 +759,48 @@ int pth_mutex_release( pth_mutex_t *m )
 int pth_cond_init( pth_cond_t *c )
 {
     pthread_cond_init( &c->cv, NULL );
+    c->waiters = 0;
+    c->wakeups = 0;
     return( TRUE );
+}
+
+
+/*
+ * wait for pth_cond_notify() without the run token (Pth has no spurious wake-ups:
+ * only a notification, the timeout or pth_abort() end the wait)
+ */
+static int cond_wait_notified( pth_cond_t *c, const struct timespec *deadline )
+{
+    int     rc = 0;
+
+    pthread_mutex_lock( &gm );
+    c->waiters++;
+    if( self_t != NULL ) {
+        self_t->has_token = 0;
+        self_t->wait_cv = &c->cv;
+    }
+    turn_give_locked();
+    while( c->wakeups == 0 && rc != ETIMEDOUT && (self_t == NULL || !self_t->aborted )) {
+        if( deadline != NULL ) {
+            rc = pthread_cond_timedwait( &c->cv, &gm, deadline );
+        } else {
+            pthread_cond_wait( &c->cv, &gm );
+        }
+    }
+    if( c->wakeups > 0 ) {
+        c->wakeups--;
+        rc = 0;
+    }
+    c->waiters--;
+    if( c->wakeups > c->waiters ) c->wakeups = c->waiters;
+    turn_take_locked();
+    if( self_t != NULL ) {
+        self_t->wait_cv = NULL;
+        self_t->has_token = 1;
+    }
+    pthread_mutex_unlock( &gm );
+    check_aborted();
+    return( rc );
 }
 
 
@@ -715,7 +819,7 @@ int pth_cond_await( pth_cond_t *c, pth_mutex_t *m, pth_event_t ev )
     if( ev != NULL && ev->status == PTH_STATUS_OCCURRED ) {
         rc = ETIMEDOUT;
     } else {
-        rc = wait_cond( &c->cv, (ev != NULL) ? &ev->deadline : NULL );
+        rc = cond_wait_notified( c, (ev != NULL) ? &ev->deadline : NULL );
     }
     if( rc == ETIMEDOUT && ev != NULL ) {
         ev->status = PTH_STATUS_OCCURRED;
@@ -728,10 +832,9 @@ int pth_cond_await( pth_cond_t *c, pth_mutex_t *m, pth_event_t ev )
 int pth_cond_notify( pth_cond_t *c, int broadcast )
 {
     pthread_mutex_lock( &gm );
-    if( broadcast ) {
-        pthread_cond_broadcast( &c->cv );
-    } else {
-        pthread_cond_signal( &c->cv );
+    if( c->wakeups < c->waiters ) {
+        c->wakeups = broadcast ? c->waiters : c->wakeups + 1;
+        pthread_cond_broadcast( &c->cv );       /* waiters re-check the wake-up count */
     }
     pthread_mutex_unlock( &gm );
     return( TRUE );
@@ -784,9 +887,9 @@ static int wait_fd( int fd, short events, pth_event_t ev )
     if( ev != NULL && ev->status == PTH_STATUS_OCCURRED ) return( 0 );
     blocking_begin();
     do {
-        rc = poll( &p, 1, ms_until( ev ));
-    } while( rc == -1 && errno == EINTR );
-    blocking_end();
+        rc = ppoll_abortable( &p, 1, ms_until( ev ));
+    } while( rc == -1 && errno == EINTR && !abort_pending());
+    blocking_end();         /* an aborted thread exits here */
     if( rc == 0 ) {
         if( ev != NULL ) ev->status = PTH_STATUS_OCCURRED;
         return( 0 );

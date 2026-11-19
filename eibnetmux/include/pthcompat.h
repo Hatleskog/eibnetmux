@@ -55,6 +55,8 @@ typedef struct pthc_mutex {
 
 typedef struct pthc_cond {
     pthread_cond_t      cv;
+    unsigned int        waiters;        /* threads in pth_cond_await() */
+    unsigned int        wakeups;        /* pending notifications (<= waiters) */
 } pth_cond_t;
 
 typedef struct pthc_message {           /* Pth message ports are not used - placeholder */
