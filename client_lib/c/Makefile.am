@@ -1,5 +1,6 @@
 #
 # eibnetmux - eibnet/ip multiplexer
+# Modified 2026 by Espen Hatleskog
 #
 
 AUTOMAKE_OPTIONS = foreign

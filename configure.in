@@ -1,4 +1,5 @@
 AC_INIT(eibnetmux,2.0.11)
+dnl Modified 2026 by Espen Hatleskog
 AC_CONFIG_AUX_DIR(scripts)
 AM_INIT_AUTOMAKE
 AC_CONFIG_HEADERS(config.h)

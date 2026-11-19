@@ -1,3 +1,4 @@
+# Modified 2026 by Espen Hatleskog
 prefix=@prefix@
 exec_prefix=${prefix}
 libdir=${exec_prefix}/lib
