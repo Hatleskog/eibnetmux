@@ -1,0 +1,12 @@
+# /etc/logrotate.d/eibnetmux - only needed with --log_dest=file:/var/log/eibnetmux.log
+# eibnetmux keeps the file open (append mode), so rotate with copytruncate
+/var/log/eibnetmux.log {
+    weekly
+    rotate 4
+    compress
+    delaycompress
+    missingok
+    notifempty
+    copytruncate
+    create 0640 root adm
+}

@@ -1,0 +1,26 @@
+# systemd unit for eibnetmux
+# Install: sudo install -m 644 eibnetmux.service /etc/systemd/system/
+#          sudo systemctl daemon-reload && sudo systemctl enable --now eibnetmux
+#   -s  EIBnet/IP (KNXnet/IP tunnelling) server on UDP 3671, all interfaces  (ETS, openHAB, other KNXnet/IP clients)
+#   -t  eibnetmux TCP server on port 4390, all interfaces                    (eibread/eibcommand, libeibnetmux)
+#   192.168.1.10 = address of the KNX IP interface (replace with yours); eibnetmux holds the single tunnel to it
+[Unit]
+Description=eibnetmux KNX/EIBnet-IP multiplexer
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+# log to the journal (journalctl -u eibnetmux):
+ExecStart=/usr/local/bin/eibnetmux -s -t --log_level=4 --log_dest=syslog:daemon 192.168.1.10
+# alternative: log to a file (see eibnetmux.logrotate):
+#ExecStart=/usr/local/bin/eibnetmux -s -t --log_level=4 --log_dest=file:/var/log/eibnetmux.log 192.168.1.10
+# strict KNXnet/IP frame order is always on since 2.0.11; -X (--strict_eibnet) was removed and must not be passed
+# SIGINT = eibnetmux's clean shutdown: it disconnects the KNX tunnel (SIGTERM works as well)
+KillSignal=SIGINT
+TimeoutStopSec=10
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target
