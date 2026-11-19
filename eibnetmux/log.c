@@ -191,6 +191,7 @@ static char *messages[] = {
     /* msgUnixConnection    */      "Unable to accept socket connection: %s",
     /* msgSecurityBlock     */      "Blocked request from %s:%d (rule %d)",
     /* msgInternalQueue     */      "WARNING: Tried to remove request from queue although it hasn't been handled by all threads. Possible memory leak!",
+    /* msgTransportConnection */    "Transport connection: %s",
 };
 
 

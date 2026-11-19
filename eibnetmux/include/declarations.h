@@ -98,12 +98,8 @@ extern uint8_t                  runMode;
 extern sConfig                  config;
 extern uint32_t                 MyIpAddress;
 extern sShutdownHandlers        callbacks[shutdownEntries];
-extern pth_cond_t               condQueueServer;
-extern pth_cond_t               condQueueClient;
-extern pth_cond_t               condQueueSocket;
 extern pth_t                    tid_main;
 extern pth_mutex_t              mtxSocketForwarder;
-extern pth_mutex_t              mtxQueueServer;
 extern time_t                   startupTime;
 
 

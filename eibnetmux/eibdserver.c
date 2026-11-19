@@ -60,7 +60,6 @@
  */
 EIBD_INFO               *eibdcon = NULL;            // saves all active connections
 int                     eibd_server = 0;            // tcp socket for communication with eibd clients
-pth_cond_t              condQueueEIBD;              // signals tunneling forwarder on pending requests
 pth_mutex_t             mtxEIBDForwarder;           // make sure forwarder is only started once
 
 
@@ -84,7 +83,6 @@ typedef struct _sCmdNames {
  */
 static pth_t            tid_eibd = 0;
 static pth_t            tid_forward = 0;
-static pth_mutex_t      mtxQueueEIBD;
 static uint32_t         statsTotalSent = 0;                     // statistics
 static uint32_t         statsTotalReceived = 0;
 
@@ -742,19 +740,19 @@ void *EIBDHandler( void *arg )
                         queueAddRequest( THIS_MODULE, buf,
                                          sizeof( EIBNETIP_HEADER ) + sizeof( EIBNETIP_COMMON_CONNECTION_HEADER ) + sizeof( CEMIFRAME ) -17 + cemiframe->length,
                                          queueTypeClients, 0 );
-                        pth_cond_notify( &condQueueClient, TRUE );
+                        queueNotify( queueModuleClient );
                         logDebug( THIS_MODULE, "Connection %d: Send L_DATA_IND to all other connected clients", eibdcon[clientid].connectionid );
                         queueAddRequest( THIS_MODULE, buf_ind,
                                          sizeof( EIBNETIP_HEADER ) + sizeof( EIBNETIP_COMMON_CONNECTION_HEADER ) + sizeof( CEMIFRAME ) -17 + cemiframe->length,
                                          queueTypeServers | queueTypeExcludeEIBD, eibdcon[clientid].connectionid );
-                        pth_cond_notify( &condQueueServer, TRUE );
+                        queueNotify( QUEUE_NOTIFY_SERVERS );
                     } else if( cemiframe->code == L_DATA_IND ) {
                         logDebug( THIS_MODULE, "Connection %d: Forward L_DATA_IND", eibdcon[clientid].connectionid );
                         queueAddRequest( THIS_MODULE, buf,
                                          sizeof( EIBNETIP_HEADER ) + sizeof( EIBNETIP_COMMON_CONNECTION_HEADER ) + sizeof( CEMIFRAME ) -17 + cemiframe->length,
                                          queueTypeServers | queueTypeExcludeEIBD, eibdcon[clientid].connectionid );
-                        pth_cond_notify( &condQueueServer, TRUE );
-                        pth_cond_notify( &condQueueClient, TRUE );
+                        queueNotify( QUEUE_NOTIFY_SERVERS );
+                        queueNotify( queueModuleClient );
                     } else {
                         free( buf );
                     }
@@ -766,12 +764,12 @@ void *EIBDHandler( void *arg )
                     queueAddRequest( THIS_MODULE, buf,
                                      sizeof( EIBNETIP_HEADER ) + sizeof( EIBNETIP_COMMON_CONNECTION_HEADER ) + sizeof( CEMIFRAME ) -17 + cemiframe->length,
                                      queueTypeClients, 0 );
-                    pth_cond_notify( &condQueueClient, TRUE );
+                    queueNotify( queueModuleClient );
                     logDebug( THIS_MODULE, "Connection %d: Send L_DATA_IND to all other connected clients", eibdcon[clientid].connectionid );
                     queueAddRequest( THIS_MODULE, buf_ind,
                                      sizeof( EIBNETIP_HEADER ) + sizeof( EIBNETIP_COMMON_CONNECTION_HEADER ) + sizeof( CEMIFRAME ) -17 + cemiframe->length,
                                      queueTypeServers | queueTypeExcludeEIBD, eibdcon[clientid].connectionid );
-                    pth_cond_notify( &condQueueServer, TRUE );
+                    queueNotify( QUEUE_NOTIFY_SERVERS );
                     buf = NULL;     // allocate a new buffer, previous will be freed by removeRequestFromQueue()
                 } else {
                     logVerbose( THIS_MODULE, msgSecurityBlock, ip_addr( clientaddr.sin_addr.s_addr, ip_text ), ntohs( clientaddr.sin_port ), rule );
@@ -826,20 +824,15 @@ void *eibdFromBusForward( void *arg )
     pth_sigmask( SIG_SETMASK, &signal_set, NULL );
     
     secs = time( NULL ) +1;
-    pth_mutex_init( &mtxQueueEIBD );
-    pth_cond_init( &condQueueEIBD );
     
     while( true ) {
         // wait for request to be put on queue
         ev_wakeup = pth_event( PTH_EVENT_TIME, pth_time( secs, 0 ));
         
         /*
-         * mutex and cond is shared between eibnet/ip and eibd socket servers
-         * as they use the same queue
+         * own condition since 2.0.10 (until 2.0.9 shared with the eibnet/ip server forwarder: lost wake-ups)
          */
-        pth_mutex_acquire( &mtxQueueServer, FALSE, NULL );
-        pth_cond_await( &condQueueServer, &mtxQueueServer, ev_wakeup );
-        pth_mutex_release( &mtxQueueServer );
+        queueWait( queueModuleEIBD, ev_wakeup );
         if( pth_event_status( ev_wakeup ) != PTH_STATUS_OCCURRED ) {
             // logDebug( THIS_MODULE, "New entry on forwarder queue" );
         }

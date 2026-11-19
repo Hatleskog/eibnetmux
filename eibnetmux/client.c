@@ -53,14 +53,12 @@
 //globals
 int                     sock_eibclient_control = 0;             // udp sockets for eibnet/ip tunneling
 int                     sock_eibclient_data    = 0;
-pth_cond_t              condQueueClient;                        // signals tunneling forwarder on pending requests
 EIBNETIP_CONNECTION     clientcon[EIBNETIP_MAXCLIENTS +1];      // saves all active connections where eibnetmux is client
 
 
 // local variables
 static uint16_t         udp_port_control;                       // our control connection port, data port is +1
 static uint16_t         udp_port_data;                          // our data connection port, should be control port +1
-static pth_mutex_t      mtxQueueClient;
 static pth_mutex_t      mtxClientInUse;                         // serialize request/ack sequences
 static pth_t            tid_heartbeat = 0;
 static pth_t            tid_recvcontrol = 0;
@@ -403,8 +401,6 @@ void *EIBnetTunnelForward( void *arg )
     sigaddset( &signal_set, SIGPIPE );
     pth_sigmask( SIG_SETMASK, &signal_set, NULL );
     
-    pth_mutex_init( &mtxQueueClient );
-    pth_cond_init( &condQueueClient );
     gettimeofday( &now, NULL );
     secs = now.tv_sec +1;
     resend.tv_sec = 0;
@@ -416,9 +412,7 @@ void *EIBnetTunnelForward( void *arg )
         if( rewalk == FALSE ) {
             logDebug( THIS_MODULE, "secs=%d, resend=%d", secs, resend.tv_sec );
             ev_wakeup = pth_event( PTH_EVENT_TIME, pth_time( (secs == 0) ? resend.tv_sec : secs, (secs == 0) ? resend.tv_usec : 0  ));
-            pth_mutex_acquire( &mtxQueueClient, FALSE, NULL );
-            pth_cond_await( &condQueueClient, &mtxQueueClient, ev_wakeup );
-            pth_mutex_release( &mtxQueueClient );
+            queueWait( queueModuleClient, ev_wakeup );     // no lost wake-ups (2.0.10)
             if( pth_event_status( ev_wakeup ) != PTH_STATUS_OCCURRED ) {
                 logDebug( THIS_MODULE, "Entry found on forwarder queue" );
             }

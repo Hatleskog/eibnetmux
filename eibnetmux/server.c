@@ -53,8 +53,6 @@
  * Globals
  */
 int                      sock_eibserver = 0;                        // udp socket receiving eibnet/ip packets
-pth_cond_t               condQueueServer;                           // signals tunneling forwarder on pending requests
-pth_mutex_t              mtxQueueServer;                            // corresponding mutex
 EIBNETIP_CONNECTION      eibcon[EIBNETIP_MAXCONNECTIONS +1];        // saves all active connections
                                                                     //   0:   unused (was: eibnet/ip client connecting to remote server)
                                                                     //   1-x: eibnet/ip server
@@ -169,9 +167,7 @@ void *EIBnetServerForward( void *arg )
         // (not if an acknowledgement arrived while we were walking the queue - see below)
         if( rewalk == FALSE ) {
             ev_wakeup = pth_event( PTH_EVENT_TIME, pth_time( (secs == 0) ? resend.tv_sec : secs, (secs == 0) ? resend.tv_usec : 0 ));
-            pth_mutex_acquire( &mtxQueueServer, FALSE, NULL );
-            pth_cond_await( &condQueueServer, &mtxQueueServer, ev_wakeup );
-            pth_mutex_release( &mtxQueueServer );
+            queueWait( queueModuleServer, ev_wakeup );     // own condition, no lost wake-ups (2.0.10)
             logDebug( THIS_MODULE, "Wake-up call %d", time( NULL ));
             if( pth_event_status( ev_wakeup ) != PTH_STATUS_OCCURRED ) {
                 // logDebug( THIS_MODULE, "Entry found on forwarder queue" );

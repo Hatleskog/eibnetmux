@@ -22,6 +22,8 @@
 #include "config.h"
 #endif
 
+#include <stdarg.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
@@ -337,7 +339,7 @@ void eibNetDistribute( void *system, EIBNETIP_QUEUE *pQueue, uint8_t connid )
 
 
 /*
- * transport connection ownership (2.0.9)
+ * transport connection ownership (2.0.9, refined in 2.0.10)
  *
  * All local clients (EIBnet/IP server connections, socket server passthrough connections) share one individual
  * address on the bus: the address of eibnetmux's tunnel to the interface. A KNX transport connection (T_Connect,
@@ -347,24 +349,73 @@ void eibNetDistribute( void *system, EIBNETIP_QUEUE *pQueue, uint8_t connid )
  * connection ("device could not be found", "authentication failed").
  *
  * Rules:
- * - a client's T_Connect to D makes it the owner of D (replacing any previous owner)
+ * - a client's T_Connect to a free D makes it the owner of D; a T_Connect from the owner itself renews it
+ * - a T_Connect to D from another client while D has an owner is not forwarded: that client gets a positive
+ *   L_DATA_CON and, right away, a T_Disconnect from D to the tunnel address - what D itself would answer, as a
+ *   device holds one transport connection at a time (2.0.10; until 2.0.9 the T_Connect took over D)
  * - connection-oriented frames from a client are forwarded to the bus but no longer copied (L_DATA_IND) to the
- *   other local clients; frames to D from a client that is not the owner while D has one are not forwarded;
+ *   other local clients; other frames to D from a client that is not the owner while D has one are not forwarded;
  *   connection-oriented frames to the tunnel address itself are not forwarded (the sender still gets its L_DATA_CON)
  * - connection-oriented frames from D to the tunnel address go only to the owner of D (all clients without owner)
  * - the owner is forgotten on T_Disconnect from the owner or from D, when the owner's connection closes, or after
- *   TC_OWNER_TIMEOUT seconds without traffic (the KNX transport layer itself gives up after 6 s)
+ *   TC_OWNER_TIMEOUT ms without traffic in either direction: 6 s, the transport layer connection timeout after
+ *   which D itself closes the connection (2.0.10; 15 s until 2.0.9)
+ * - the table grows as needed (2.0.10; 32 entries until 2.0.9); it never holds more than one entry per device
+ * - rejected and dropped frames are logged as warnings, at most TC_WARN_BURST per TC_WARN_WINDOW (2.0.10)
  * Group, broadcast and connectionless individual frames are not affected.
  */
-#define TC_OWNER_ENTRIES    32
+#define TC_TABLE_INITIAL    16
+#define TC_WARN_BURST       10              // warnings per window ...
+#define TC_WARN_WINDOW      60000           // ... of 60 s, then one summary line
 
 typedef struct {
     uint16_t    device;                     // individual address of the remote device (host order)
     uint32_t    owner;                      // connection id of the local client that opened the connection, 0 = free
-    time_t      last;                       // last frame of this transport connection
+    uint64_t    last;                       // last frame of this transport connection (ms, CLOCK_MONOTONIC)
 } TC_OWNER;
 
-static TC_OWNER     tcOwners[TC_OWNER_ENTRIES];
+static TC_OWNER     *tcOwners = NULL;
+static int          tcOwnerEntries = 0;
+static uint64_t     tcWarnStart = 0;
+static int          tcWarnCount = 0;
+static unsigned long tcWarnSuppressed = 0;
+
+static uint64_t tcNow( void )
+{
+    struct timespec ts;
+
+    clock_gettime( CLOCK_MONOTONIC, &ts );
+    return( (uint64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000 );
+}
+
+/* warning with rate limit: a misbehaving client must not flood the log */
+static void tcWarn( void *module, const char *fmt, ... ) __attribute__((format(printf, 2, 3)));
+static void tcWarn( void *module, const char *fmt, ... )
+{
+    char        text[256];
+    va_list     ap;
+    uint64_t    now = tcNow();
+
+    if( tcWarnStart == 0 || now - tcWarnStart >= TC_WARN_WINDOW ) {
+        if( tcWarnSuppressed > 0 ) {
+            snprintf( text, sizeof( text ), "%lu further rejected/dropped frames not logged in the last %d s",
+                      tcWarnSuppressed, TC_WARN_WINDOW / 1000 );
+            logWarning( module, msgTransportConnection, text );
+        }
+        tcWarnStart = now;
+        tcWarnCount = 0;
+        tcWarnSuppressed = 0;
+    }
+    if( tcWarnCount >= TC_WARN_BURST ) {
+        tcWarnSuppressed++;
+        return;
+    }
+    tcWarnCount++;
+    va_start( ap, fmt );
+    vsnprintf( text, sizeof( text ), fmt, ap );
+    va_end( ap );
+    logWarning( module, msgTransportConnection, text );
+}
 
 static int tcConnectionOriented( CEMIFRAME *cemi, int cemilen )
 {
@@ -394,16 +445,17 @@ static const char *tcName( uint8_t tpci )
 #define TC_IS_DISCONNECT(t)     (((t) & 0xc3) == 0x81)
 #define TC_ADDR(a)              ((a) >> 12), (((a) >> 8) & 0x0f), ((a) & 0xff)
 
-static TC_OWNER *tcFind( void *module, uint16_t device, time_t now )
+/* owner entry of device (NULL: none); forgets expired owners */
+static TC_OWNER *tcFind( void *module, uint16_t device, uint64_t now )
 {
     TC_OWNER    *found = NULL;
     int         loop;
 
-    for( loop = 0; loop < TC_OWNER_ENTRIES; loop++ ) {
+    for( loop = 0; loop < tcOwnerEntries; loop++ ) {
         if( tcOwners[loop].owner == 0 ) {
             continue;
         }
-        if( tcOwners[loop].last + TC_OWNER_TIMEOUT < now ) {
+        if( now - tcOwners[loop].last >= TC_OWNER_TIMEOUT ) {
             logDebug( module, "Transport connection owner of %d.%d.%d (connection %d) expired", TC_ADDR( tcOwners[loop].device ), tcOwners[loop].owner );
             tcOwners[loop].owner = 0;
         } else if( tcOwners[loop].device == device ) {
@@ -413,17 +465,41 @@ static TC_OWNER *tcFind( void *module, uint16_t device, time_t now )
     return( found );
 }
 
+/* free entry, the table grows as needed (NULL: out of memory) */
+static TC_OWNER *tcNewEntry( void *module )
+{
+    TC_OWNER    *table;
+    int         loop;
+    int         size;
+
+    for( loop = 0; loop < tcOwnerEntries; loop++ ) {
+        if( tcOwners[loop].owner == 0 ) {
+            return( &tcOwners[loop] );
+        }
+    }
+    size = (tcOwnerEntries == 0) ? TC_TABLE_INITIAL : tcOwnerEntries * 2;
+    table = realloc( tcOwners, size * sizeof( TC_OWNER ));
+    if( table == NULL ) {
+        logWarning( module, msgTransportConnection, "out of memory - transport connection not tracked" );
+        return( NULL );
+    }
+    memset( &table[tcOwnerEntries], 0, (size - tcOwnerEntries) * sizeof( TC_OWNER ));
+    tcOwners = table;
+    loop = tcOwnerEntries;
+    tcOwnerEntries = size;
+    logDebug( module, "Transport connection table: %d entries", size );
+    return( &tcOwners[loop] );
+}
+
 /*
  * connection-oriented frame from local client 'connectionid' to the bus
- * returns TC_UNCHANGED, TC_FORWARD or TC_DROP
+ * returns TC_UNCHANGED, TC_FORWARD, TC_DROP or TC_REJECT
  */
 int tcOutgoing( void *module, uint32_t connectionid, CEMIFRAME *cemi, int cemilen )
 {
     TC_OWNER    *entry;
     uint16_t    device;
-    uint32_t    previous;
-    time_t      now;
-    int         loop;
+    uint64_t    now;
 
     if( !tcConnectionOriented( cemi, cemilen )) {
         return( TC_UNCHANGED );
@@ -431,35 +507,32 @@ int tcOutgoing( void *module, uint32_t connectionid, CEMIFRAME *cemi, int cemile
     device = ntohs( cemi->daddr );
     if( device == clientcon[0].knxaddress ) {
         logDebug( module, "Connection %d: %s to the tunnel address %d.%d.%d dropped", connectionid, tcName( cemi->tpci ), TC_ADDR( device ));
+        tcWarn( module, "connection %d: %s to the tunnel address %d.%d.%d dropped", connectionid, tcName( cemi->tpci ), TC_ADDR( device ));
         return( TC_DROP );
     }
-    now = time( NULL );
+    now = tcNow();
     entry = tcFind( module, device, now );
     if( TC_IS_CONNECT( cemi->tpci )) {
+        if( entry != NULL && entry->owner != connectionid ) {
+            logDebug( module, "Connection %d: T_Connect to %d.%d.%d rejected - transport connection belongs to connection %d", connectionid, TC_ADDR( device ), entry->owner );
+            tcWarn( module, "connection %d: T_Connect to %d.%d.%d rejected with T_Disconnect - device busy with connection %d", connectionid, TC_ADDR( device ), entry->owner );
+            return( TC_REJECT );
+        }
         if( entry == NULL ) {
-            for( loop = 0; loop < TC_OWNER_ENTRIES && entry == NULL; loop++ ) {
-                if( tcOwners[loop].owner == 0 ) entry = &tcOwners[loop];
-            }
+            entry = tcNewEntry( module );
             if( entry == NULL ) {
-                entry = &tcOwners[0];       // table full: reuse the oldest entry
-                for( loop = 1; loop < TC_OWNER_ENTRIES; loop++ ) {
-                    if( tcOwners[loop].last < entry->last ) entry = &tcOwners[loop];
-                }
+                return( TC_FORWARD );
             }
         }
-        previous      = (entry->device == device) ? entry->owner : 0;
         entry->device = device;
         entry->owner  = connectionid;
         entry->last   = now;
-        if( previous != 0 && previous != connectionid ) {
-            logDebug( module, "Connection %d: T_Connect to %d.%d.%d - takes over transport connection from connection %d", connectionid, TC_ADDR( device ), previous );
-        } else {
-            logDebug( module, "Connection %d: T_Connect to %d.%d.%d - transport connection owner", connectionid, TC_ADDR( device ));
-        }
+        logDebug( module, "Connection %d: T_Connect to %d.%d.%d - transport connection owner", connectionid, TC_ADDR( device ));
         return( TC_FORWARD );
     }
     if( entry != NULL && entry->owner != connectionid ) {
         logDebug( module, "Connection %d: %s to %d.%d.%d dropped - transport connection belongs to connection %d", connectionid, tcName( cemi->tpci ), TC_ADDR( device ), entry->owner );
+        tcWarn( module, "connection %d: %s to %d.%d.%d dropped - transport connection belongs to connection %d", connectionid, tcName( cemi->tpci ), TC_ADDR( device ), entry->owner );
         return( TC_DROP );
     }
     if( entry != NULL ) {
@@ -473,6 +546,27 @@ int tcOutgoing( void *module, uint32_t connectionid, CEMIFRAME *cemi, int cemile
 }
 
 /*
+ * answer to a rejected T_Connect (2.0.10): T_Disconnect from the device to the tunnel address, as L_DATA_IND
+ * request: queue buffer (EIBnet/IP header, connection header, cEMI) of the T_Connect; returns a new buffer of len bytes
+ */
+unsigned char *tcRejectFrame( void *module, unsigned char *request, int len )
+{
+    unsigned char   *buf;
+    CEMIFRAME       *cemi;
+    uint16_t        device;
+
+    buf = eibNetModifyRequest( module, request, len, L_DATA_IND );
+    cemi = (CEMIFRAME *) &buf[sizeof( EIBNETIP_HEADER ) + sizeof( EIBNETIP_COMMON_CONNECTION_HEADER )];
+    device = cemi->daddr;                                       // network order
+    cemi->saddr  = device;
+    cemi->daddr  = htons( clientcon[0].knxaddress );
+    cemi->ntwrk  = EIB_DAF_PHYSICAL | 0x60;                     // individual, hop count 6
+    cemi->length = 0;
+    cemi->tpci   = 0x81;                                        // T_Disconnect
+    return( buf );
+}
+
+/*
  * frame from the bus (L_DATA_IND from the interface)
  * returns the connection id of the only local client that may get it, 0 = all (as before)
  */
@@ -481,17 +575,19 @@ uint32_t tcIncoming( void *module, CEMIFRAME *cemi, int cemilen )
     TC_OWNER    *entry;
     uint16_t    device;
     uint32_t    owner;
+    uint64_t    now;
 
     if( !tcConnectionOriented( cemi, cemilen ) || ntohs( cemi->daddr ) != clientcon[0].knxaddress ) {
         return( 0 );
     }
     device = ntohs( cemi->saddr );
-    entry = tcFind( module, device, time( NULL ));
+    now = tcNow();
+    entry = tcFind( module, device, now );
     if( entry == NULL ) {
         return( 0 );
     }
     owner = entry->owner;
-    entry->last = time( NULL );
+    entry->last = now;
     if( TC_IS_DISCONNECT( cemi->tpci )) {
         entry->owner = 0;
         logDebug( module, "T_Disconnect from %d.%d.%d - transport connection of connection %d closed", TC_ADDR( device ), owner );
@@ -511,7 +607,7 @@ void tcForgetOwner( void *module, uint32_t connectionid )
     if( connectionid == 0 ) {
         return;
     }
-    for( loop = 0; loop < TC_OWNER_ENTRIES; loop++ ) {
+    for( loop = 0; loop < tcOwnerEntries; loop++ ) {
         if( tcOwners[loop].owner == connectionid ) {
             tcOwners[loop].owner = 0;
         }

@@ -156,7 +156,6 @@
 SOCKET_INFO             *socketcon = NULL;              // saves all active connections
 int                      sock_tcpserver = 0;            // tcp socket for communication with special tcp/ip clients
 int                      sock_unixserver = 0;           // tcp socket for communication with special tcp/ip clients
-pth_cond_t               condQueueSocket;               // signals tunneling forwarder on pending requests
 pth_mutex_t              mtxSocketForwarder;            // make sure forwarder is only started once
 #ifdef WITH_AUTHENTICATION
 #ifdef HAVE_HAVEGE
@@ -190,7 +189,6 @@ typedef enum _eSocketTable {
 static pth_t            tid_tcp = 0;
 static pth_t            tid_unix = 0;
 static pth_t            tid_frombus = 0;
-static pth_mutex_t      mtxQueueSockets;
 static eSocketTable     socketTable_ready = socketTableNone;
 static uint32_t         statsTotalSent = 0;                     // statistics
 static uint32_t         statsTotalReceived = 0;
@@ -1235,19 +1233,19 @@ void *SocketHandler( void *arg )
                 queueAddRequest( THIS_MODULE, buf,
                                  sizeof( EIBNETIP_HEADER ) + sizeof( EIBNETIP_COMMON_CONNECTION_HEADER ) + sizeof( CEMIFRAME ) -17 + cemiframe->length,
                                  queueTypeClients, 0 );
-                pth_cond_notify( &condQueueClient, TRUE );
+                queueNotify( queueModuleClient );
                 logDebug( THIS_MODULE, "Connection %d: Send L_DATA_IND to all connected clients", socketcon[socketid].connectionid );
                 queueAddRequest( THIS_MODULE, buf_ind,
                                  sizeof( EIBNETIP_HEADER ) + sizeof( EIBNETIP_COMMON_CONNECTION_HEADER ) + sizeof( CEMIFRAME ) -17 + cemiframe->length,
                                  queueTypeServers | queueTypeExcludeSocket, socketcon[socketid].connectionid );
-                pth_cond_notify( &condQueueServer, TRUE );
+                queueNotify( QUEUE_NOTIFY_SERVERS );
             } else if( cemiframe->code == L_DATA_IND ) {
                 logDebug( THIS_MODULE, "Connection %d: Forward L_DATA_IND", socketcon[socketid].connectionid );
                 queueAddRequest( THIS_MODULE, buf,
                                  sizeof( EIBNETIP_HEADER ) + sizeof( EIBNETIP_COMMON_CONNECTION_HEADER ) + sizeof( CEMIFRAME ) -17 + cemiframe->length,
                                  queueTypeClients | queueTypeServers, 0 );
-                pth_cond_notify( &condQueueServer, TRUE );
-                pth_cond_notify( &condQueueClient, TRUE );
+                queueNotify( QUEUE_NOTIFY_SERVERS );
+                queueNotify( queueModuleClient );
             } else {
                 free( buf );
             }
@@ -1259,12 +1257,12 @@ void *SocketHandler( void *arg )
             queueAddRequest( THIS_MODULE, buf,
                              sizeof( EIBNETIP_HEADER ) + sizeof( EIBNETIP_COMMON_CONNECTION_HEADER ) + sizeof( CEMIFRAME ) -17 + cemiframe->length,
                              queueTypeClients, 0 );
-            pth_cond_notify( &condQueueClient, TRUE );
+            queueNotify( queueModuleClient );
             logDebug( THIS_MODULE, "Connection %d: Send L_DATA_IND to all connected clients", socketcon[socketid].connectionid );
             queueAddRequest( THIS_MODULE, buf_ind,
                              sizeof( EIBNETIP_HEADER ) + sizeof( EIBNETIP_COMMON_CONNECTION_HEADER ) + sizeof( CEMIFRAME ) -17 + cemiframe->length,
                              queueTypeServers | queueTypeExcludeSocket, socketcon[socketid].connectionid );
-            pth_cond_notify( &condQueueServer, TRUE );
+            queueNotify( QUEUE_NOTIFY_SERVERS );
             buf = NULL;     // allocate a new buffer, previous will be freed by removeRequestFromQueue()
             
             if( req_header.cmd == SOCKET_CMD_WRITE_ONCE ) {
@@ -1344,26 +1342,35 @@ void *SocketHandler( void *arg )
                 queueAddRequest( THIS_MODULE, buf,
                                  sizeof( EIBNETIP_HEADER ) + sizeof( EIBNETIP_COMMON_CONNECTION_HEADER ) + sizeof( CEMIFRAME ) -17 + cemiframe->length,
                                  queueTypeClients, 0 );
-                pth_cond_notify( &condQueueClient, TRUE );
+                queueNotify( queueModuleClient );
                 logDebug( THIS_MODULE, "Connection %d: Send L_DATA_IND to all connected clients", socketcon[socketid].connectionid );
                 queueAddRequest( THIS_MODULE, buf_ind,
                                  sizeof( EIBNETIP_HEADER ) + sizeof( EIBNETIP_COMMON_CONNECTION_HEADER ) + sizeof( CEMIFRAME ) -17 + cemiframe->length,
                                  queueTypeServers, 0 );
-                pth_cond_notify( &condQueueServer, TRUE );
+                queueNotify( QUEUE_NOTIFY_SERVERS );
             } else if( cemiframe->code == L_DATA_IND ) {
                 logDebug( THIS_MODULE, "Connection %d: Forward L_DATA_IND", socketcon[socketid].connectionid );
                 queueAddRequest( THIS_MODULE, buf,
                                  sizeof( EIBNETIP_HEADER ) + sizeof( EIBNETIP_COMMON_CONNECTION_HEADER ) + sizeof( CEMIFRAME ) -17 + cemiframe->length,
                                  queueTypeClients | queueTypeServers, 0 );
-                pth_cond_notify( &condQueueServer, TRUE );
-                pth_cond_notify( &condQueueClient, TRUE );
+                queueNotify( QUEUE_NOTIFY_SERVERS );
+                queueNotify( queueModuleClient );
             } else {
                 free( buf );
             }
             */
             // transport connection ownership (2.0.9): see tcOutgoing()
             tc = tcOutgoing( THIS_MODULE, socketcon[socketid].connectionid, cemiframe, 10 + cemiframe->length );
-            if( tc == TC_DROP ) {
+            if( tc == TC_REJECT ) {
+                // device busy with another client's transport connection: T_Disconnect from the device (2.0.10)
+                logDebug( THIS_MODULE, "Connection %d: T_Connect not forwarded, reply with T_Disconnect from the device", socketcon[socketid].connectionid );
+                queueAddRequestLocal( THIS_MODULE,
+                                      tcRejectFrame( THIS_MODULE, buf, sizeof( EIBNETIP_HEADER ) + sizeof( EIBNETIP_COMMON_CONNECTION_HEADER ) + sizeof( CEMIFRAME ) -17 + cemiframe->length ),
+                                      sizeof( EIBNETIP_HEADER ) + sizeof( EIBNETIP_COMMON_CONNECTION_HEADER ) + sizeof( CEMIFRAME ) -17,
+                                      queueTypeServers, 0, socketcon[socketid].connectionid );
+                queueNotify( QUEUE_NOTIFY_SERVERS );
+            }
+            if( tc == TC_DROP || tc == TC_REJECT ) {
                 free( buf );
                 buf = NULL;
                 continue;
@@ -1378,13 +1385,13 @@ void *SocketHandler( void *arg )
             queueAddRequest( THIS_MODULE, buf,
                              sizeof( EIBNETIP_HEADER ) + sizeof( EIBNETIP_COMMON_CONNECTION_HEADER ) + sizeof( CEMIFRAME ) -17 + cemiframe->length,
                              queueTypeClients, 0 );
-            pth_cond_notify( &condQueueClient, TRUE );
+            queueNotify( queueModuleClient );
             if( buf_ind != NULL ) {
                 logDebug( THIS_MODULE, "Connection %d: Send L_DATA_IND to all other connected clients", socketcon[socketid].connectionid );
                 queueAddRequest( THIS_MODULE, buf_ind,
                                  sizeof( EIBNETIP_HEADER ) + sizeof( EIBNETIP_COMMON_CONNECTION_HEADER ) + sizeof( CEMIFRAME ) -17 + cemiframe->length,
                                  queueTypeServers | queueTypeExcludeSocket, socketcon[socketid].connectionid );
-                pth_cond_notify( &condQueueServer, TRUE );
+                queueNotify( QUEUE_NOTIFY_SERVERS );
             }
             buf = NULL;     // allocate a new buffer, previous will be freed by removeRequestFromQueue()
         }
@@ -1436,20 +1443,15 @@ void *SocketFromBusForward( void *arg )
     pth_sigmask( SIG_SETMASK, &signal_set, NULL );
     
     secs = time( NULL ) +1;
-    pth_mutex_init( &mtxQueueSockets );
-    pth_cond_init( &condQueueSocket );
     
     while( true ) {
         // wait for request to be put on queue
         ev_wakeup = pth_event( PTH_EVENT_TIME, pth_time( secs, 0 ));
         
         /*
-         * mutex and cond is shared between eibnet/ip and tcp socket servers
-         * as they use the same queue
+         * own condition since 2.0.10 (until 2.0.9 shared with the eibnet/ip server forwarder: lost wake-ups)
          */
-        pth_mutex_acquire( &mtxQueueServer, FALSE, NULL );
-        pth_cond_await( &condQueueServer, &mtxQueueServer, ev_wakeup );
-        pth_mutex_release( &mtxQueueServer );
+        queueWait( queueModuleSocket, ev_wakeup );
         // logDebug( THIS_MODULE, "Wake-up call %d", time( NULL ));
         if( pth_event_status( ev_wakeup ) != PTH_STATUS_OCCURRED ) {
             // logDebug( THIS_MODULE, "New entry on forwarder queue" );
@@ -1529,6 +1531,10 @@ void *SocketFromBusForward( void *arg )
                                         ptr = (unsigned char *)cemiframe;
                                         rsp_header.status = SOCKET_STAT_PASSTHROUGH;
                                         break;
+                                }
+                                if( pQueue->tc_local && pQueue->tc_owner != socketcon[loop].connectionid ) {
+                                    // generated by eibnetmux for another client, never on the bus (2.0.10)
+                                    forward = false;
                                 }
                                 // forward request
                                 if( forward == true ) {

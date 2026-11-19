@@ -354,12 +354,8 @@ int main(int argc, char **argv )
     startupTime = time( NULL );
     
     /*
-     * setup signaling for server queue
-     * the same queue is used for eibnet/ip and tcp socket servers
-     * they also use the same signaling mechanism (same mutex, same condition variable)
+     * forwarder wake-ups: one condition per forwarder thread, set up by queueInit() (2.0.10)
      */
-    pth_mutex_init( &mtxQueueServer );
-    pth_cond_init( &condQueueServer );
     
     /*
      * setup thread attributes

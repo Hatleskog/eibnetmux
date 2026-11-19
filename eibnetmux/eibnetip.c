@@ -409,7 +409,7 @@ static int handleTunneling( void *system, uint8_t *rcvdata, uint16_t rcvdatalen,
                     // opened the transport connection (2.0.9)
                     queueAddRequestOwner( system, rcvdata, rcvdatalen, queueTypeServers, 0,
                                           tcIncoming( system, cemiframe, rcvdatalen - sizeof( EIBNETIP_HEADER ) - sizeof( EIBNETIP_COMMON_CONNECTION_HEADER )));
-                    pth_cond_notify( &condQueueServer, TRUE );
+                    queueNotify( QUEUE_NOTIFY_SERVERS );
                     keep_buffer = TRUE;
                 } else { 
                     keep_buffer = FALSE;
@@ -429,11 +429,18 @@ static int handleTunneling( void *system, uint8_t *rcvdata, uint16_t rcvdatalen,
                     // transport connection ownership (2.0.9): connection-oriented frames are not copied to the other
                     // clients; frames to a device owned by another client or to the tunnel address are not forwarded
                     tc = tcOutgoing( system, eibcon[connid].connectionid, cemiframe, rcvdatalen - sizeof( EIBNETIP_HEADER ) - sizeof( EIBNETIP_COMMON_CONNECTION_HEADER ));
-                    if( tc == TC_DROP ) {
+                    if( tc == TC_DROP || tc == TC_REJECT ) {
                         buf_con = eibNetModifyRequest( system, rcvdata, rcvdatalen, L_DATA_CON );
                         logDebug( system, "Connection %d: Not forwarded, reply with L_DATA_CON", connid );
                         queueAddRequest( system, buf_con, rcvdatalen, queueTypeOriginator, connid );
-                        pth_cond_notify( &condQueueServer, TRUE );
+                        if( tc == TC_REJECT ) {
+                            // device busy with another client's transport connection: T_Disconnect from the device,
+                            // as a device in the connected state would answer a second T_Connect (2.0.10)
+                            logDebug( system, "Connection %d: Reply with T_Disconnect from the device", connid );
+                            queueAddRequestLocal( system, tcRejectFrame( system, rcvdata, rcvdatalen ), rcvdatalen,
+                                                  queueTypeOriginator, connid, eibcon[connid].connectionid );
+                        }
+                        queueNotify( QUEUE_NOTIFY_SERVERS );
                         return( 0 );        // rcvdata was not queued: caller keeps the buffer
                     }
                     buf_con = eibNetModifyRequest( system, rcvdata, rcvdatalen, L_DATA_CON );
@@ -443,19 +450,19 @@ static int handleTunneling( void *system, uint8_t *rcvdata, uint16_t rcvdatalen,
                     
                     logDebug( system, "Connection %d: Forward L_DATA_REQ to EIBnet/IP client", connid );
                     queueAddRequest( system, rcvdata, rcvdatalen, queueTypeClients, 0 );
-                    pth_cond_notify( &condQueueClient, TRUE );
+                    queueNotify( queueModuleClient );
                     logDebug( system, "Connection %d: Reply with L_DATA_CON", connid );
                     queueAddRequest( system, buf_con, rcvdatalen, queueTypeOriginator, connid );
                     if( buf_ind != NULL ) {
                         logDebug( system, "Connection %d: Send L_DATA_IND to all connected clients (except itself)", connid );
                         queueAddRequest( system, buf_ind, rcvdatalen, queueTypeServers | queueTypeExcludeEibnet, connid );
                     }
-                    pth_cond_notify( &condQueueServer, TRUE );
+                    queueNotify( QUEUE_NOTIFY_SERVERS );
                 } else if( cemiframe->code == L_DATA_IND ) {
                     logDebug( system, "Connection %d: Forward L_DATA_IND", connid );
                     queueAddRequest( system, rcvdata, rcvdatalen, queueTypeClients | queueTypeServers | queueTypeExcludeEibnet, connid );
-                    pth_cond_notify( &condQueueServer, TRUE );
-                    pth_cond_notify( &condQueueClient, TRUE );
+                    queueNotify( QUEUE_NOTIFY_SERVERS );
+                    queueNotify( queueModuleClient );
                 }
                 keep_buffer = TRUE;
             }
@@ -503,7 +510,7 @@ static int handleTunneling( void *system, uint8_t *rcvdata, uint16_t rcvdatalen,
 
                 // wakeup tunneling sender to send next entry (if available)
                 // otherwise, it would wait until old .nextsend
-                pth_cond_notify( (system == EIBNETIP_SERVER) ? &condQueueServer : &condQueueClient, TRUE );
+                queueNotify( (system == EIBNETIP_SERVER) ? queueModuleServer : queueModuleClient );
             }
             break;
         default:
