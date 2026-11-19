@@ -208,6 +208,7 @@ static void handleDeviceManagement( void *system, uint8_t *rcvdata, uint16_t rcv
     // get connection
     if( system == EIBNETIP_SERVER ) {
         connid = conn_head->channelid;
+        if( connid > EIBNETIP_MAXCONNECTIONS ) connid = 0;     // invalid id from the network: use the never active slot 0
         conn = &eibcon[connid];
     } else {
         connid = EIBnetClientGetConnectionById( conn_head->channelid );
@@ -270,6 +271,7 @@ static int handleTunneling( void *system, uint8_t *rcvdata, uint16_t rcvdatalen,
     // get connection
     if( system == EIBNETIP_SERVER ) {
         connid = conn_head->channelid;
+        if( connid > EIBNETIP_MAXCONNECTIONS ) connid = 0;     // invalid id from the network: use the never active slot 0
         conn = &eibcon[connid];
     } else {
         connid = EIBnetClientGetConnectionById( conn_head->channelid );
@@ -1025,6 +1027,7 @@ static void handleConnectionstateRequest( void *system, uint8_t *rcvdata, uint16
     // get connectiion
     if( system == EIBNETIP_SERVER ) {
         connid = response[0];
+        if( connid > EIBNETIP_MAXCONNECTIONS ) connid = 0;     // invalid id from the network: use the never active slot 0
         conn = &eibcon[connid];
     } else {
         connid = EIBnetClientGetConnectionById( response[0] );
@@ -1095,6 +1098,7 @@ static void handleDisconnectRequest( void *system, uint8_t *rcvdata, uint16_t rc
     // get connection
     if( system == EIBNETIP_SERVER ) {
         connid = response[0];
+        if( connid > EIBNETIP_MAXCONNECTIONS ) connid = 0;     // invalid id from the network: use the never active slot 0
         conn = &eibcon[connid];
     } else {
         connid = EIBnetClientGetConnectionById( response[0] );
