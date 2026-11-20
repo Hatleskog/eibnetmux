@@ -19,7 +19,7 @@
  *
  * configuration is read from the command line
  * usage is:
- *      eibnetmux [options] [hostname[:port]]
+ *      eibnetmux [options] hostname[:port]
  * 
  * where:
  * hostname[:port]                      defines remote eibnet/ip tunneling server with default port of 3671
@@ -42,15 +42,16 @@
  *                                      none; combine with ',' (e.g. warning,trace-server)
  *                                      or a number (bitmask, each bit enables one level only):
  *                                      60 = warning, error, critical and fatal = 'warning'
- * -L --log_dest=(udp: | syslog: | file:)parameter | stderr             default: -
+ * -L --log_dest=(udp: | syslog: | file:)parameter | stderr             default: file:/var/log/eibnetmux.log
  *                                      set log destination (protocol, host:port, filename)
  * -r --ring_level=level                set levels logged to ring buffer default: 128
  * -R --ring_size=kilobytes             set size of debug ring buffer   default: 32
  * 
  * <behaviour>
  * -d --daemon                          run as daemon                   default: no
- * -i --user=username                   run process as user             default: -
- * -g --group=groupname                            and group            default: -
+ * -i --user=username|uid               run process as user             default: -
+ * -g --group=groupname|gid                        and group            default: -
+ *                                      (2.0.13: an unknown name is an error)
  * -p --pidfile=file                    file to write pid to            default: -
  * -S --security=file                   file with security restrictions default: -
  * -A --address=ip-address              fixed IP address to use         default: -
@@ -77,6 +78,8 @@
 #include <ctype.h>
 #include <pwd.h>
 #include <grp.h>
+#include <errno.h>
+#include <limits.h>
 #include <netdb.h>
 #include <sys/socket.h>
 #include <netinet/in.h>
@@ -291,6 +294,32 @@ static void configLogLevelError( const char *option, const char *arg )
 }
 
 
+/*!
+ * \brief parse a numeric user or group id (2.0.13)
+ * 
+ * \param       arg                 command line argument
+ * \param       p_id                pointer to variable receiving the id
+ * 
+ * \return                          0: ok (only digits, no overflow), -1: not a number
+ */
+static int configParseNumericId( const char *arg, unsigned long *p_id )
+{
+    char            *end;
+    unsigned long   value;
+    
+    if( arg == NULL || !isdigit( (unsigned char)arg[0] )) {
+        return( -1 );
+    }
+    errno = 0;
+    value = strtoul( arg, &end, 10 );
+    if( errno != 0 || *end != '\0' || value > (unsigned long)INT_MAX ) {
+        return( -1 );
+    }
+    *p_id = value;
+    return( 0 );
+}
+
+
 void Usage( FILE *fp, char *progname )
 {
     fprintf( fp, "Usage: %s [options] hostname[:port]\n"
@@ -342,6 +371,7 @@ int ConfigLoad( int argc, char **argv )
     struct passwd       *pwd_entry;
     struct group        *grp_entry;
     struct in_addr      fixed_address;
+    unsigned long       id;
     
     config.system_name        = strdup( basename( argv[0] ));
     config.hostname           = malloc( 64 );
@@ -434,27 +464,35 @@ int ConfigLoad( int argc, char **argv )
                 config.pidfile = strdup( optarg );
                 break;
             case 'i':
-                if( isdigit( optarg[0] )) {
-                    config.user = atoi( optarg );
-                } else {
-                    setpwent();
-                    pwd_entry = getpwnam( optarg );
-                    if( pwd_entry != NULL ) {
-                        config.user = pwd_entry->pw_uid;
+                // 2.0.13: an unknown user name is an error (before, it was ignored and eibnetmux kept running as root)
+                setpwent();
+                pwd_entry = getpwnam( optarg );
+                if( pwd_entry != NULL ) {
+                    config.user = pwd_entry->pw_uid;
+                }
+                endpwent();
+                if( pwd_entry == NULL ) {
+                    if( configParseNumericId( optarg, &id ) != 0 ) {
+                        fprintf( stderr, "Unknown user '%s' for -i/--user (not in the user database and not a numeric uid)\n", optarg );
+                        return( -1 );
                     }
-                    endpwent();
+                    config.user = (uid_t)id;
                 }
                 break;
             case 'g':
-                if( isdigit( optarg[0] )) {
-                    config.group = atoi( optarg );
-                } else {
-                    setgrent();
-                    grp_entry = getgrnam( optarg );
-                    if( grp_entry != NULL ) {
-                        config.group = grp_entry->gr_gid;
+                // 2.0.13: an unknown group name is an error (before, it was ignored)
+                setgrent();
+                grp_entry = getgrnam( optarg );
+                if( grp_entry != NULL ) {
+                    config.group = grp_entry->gr_gid;
+                }
+                endgrent();
+                if( grp_entry == NULL ) {
+                    if( configParseNumericId( optarg, &id ) != 0 ) {
+                        fprintf( stderr, "Unknown group '%s' for -g/--group (not in the group database and not a numeric gid)\n", optarg );
+                        return( -1 );
                     }
-                    endgrent();
+                    config.group = (gid_t)id;
                 }
                 break;
             case 'l':

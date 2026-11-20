@@ -1,5 +1,6 @@
 #!/bin/bash
-# options_check.sh <eibnetmux>: command-line parsing (2.0.12): named log levels, -h, -A, -V; no network needed
+# options_check.sh <eibnetmux>: command-line parsing (2.0.12): named log levels, -h, -A, -V;
+# 2.0.13: -i/-g with an unknown user or group stop start-up (exit 255); no network needed
 # (-Q prints the parsed configuration and exits before any server starts)
 B=$1; FAIL=0
 lvl() {   # lvl <expected level|ERR> <args...>
@@ -56,4 +57,31 @@ chk 255 "-X (removed in 2.0.11)" -X 127.0.0.1
 chk 255 "-T (never existed)" -T 127.0.0.1
 chk 255 "-A 999.1.1.1" -A 999.1.1.1 -Q --log_dest=stderr 127.0.0.1
 chk 0 "-A 127.0.0.2 -Q" -A 127.0.0.2 -Q --log_dest=stderr 127.0.0.1
+# 2.0.13: -i/-g. Unknown names are an error (before 2.0.13 they were ignored and eibnetmux ran as root).
+ids() {   # ids <expected rc> <expected uid/gid|-> <args...>
+    exp=$1; expid=$2; shift 2
+    out=$($B -Q --log_dest=stderr "$@" 127.0.0.1 2>&1); rc=$?
+    got=$(echo "$out" | awk '/^    user id:/{u=$3} /^    group id:/{g=$3} END{print u"/"g}')
+    if [ $rc -eq $exp ] && { [ "$expid" = - ] || [ "$got" = "$expid" ]; }; then r=ok; else r=FAIL; FAIL=1; fi
+    if [ $exp -eq 255 ] && ! echo "$out" | grep -q "^Unknown \(user\|group\) "; then r=FAIL; FAIL=1; fi
+    printf '%-4s %-40s rc=%-3s uid/gid=%s %s\n' $r "${*:-(no -i/-g)}" $rc "$got" "$( [ $rc -ne 0 ] && echo "$out" | head -1)"
+}
+ids 0   0/0         
+ids 0   0/0         -i root -g root
+ids 0   1234/4321   -i 1234 -g 4321
+ids 0   0/0         -i 0 -g 0
+ROOTGRP=$(id -gn root 2>/dev/null || echo root)
+ids 0   0/0         --user=root --group=$ROOTGRP
+ids 255 -           -i nosuchuser_enmx
+ids 255 -           --user=nosuchuser_enmx
+ids 255 -           -g nosuchgroup_enmx
+ids 255 -           --group=nosuchgroup_enmx
+ids 255 -           -i root -g nosuchgroup_enmx
+ids 255 -           -i 12abc
+ids 255 -           -g 99999999999
+# without -Q: start-up must stop before any server port is opened (no -d, so no daemon)
+t0=$(date +%s)
+out=$(timeout 10 $B -i nosuchuser_enmx -s=127.0.0.1:13997 -t=127.0.0.1:14397 --log_dest=stderr 127.0.0.1 2>&1); rc=$?
+if [ $rc -eq 255 ] && [ $(( $(date +%s) - t0 )) -lt 5 ] && echo "$out" | grep -q "^Unknown user 'nosuchuser_enmx'"; then r=ok; else r=FAIL; FAIL=1; fi
+printf '%-4s %-40s rc=%-3s %s\n' $r "-i nosuchuser (servers configured)" $rc "$(echo "$out" | head -1)"
 [ $FAIL -eq 0 ] && echo "RESULT: PASS" || echo "RESULT: FAIL"
