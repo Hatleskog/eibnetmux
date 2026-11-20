@@ -1,7 +1,10 @@
 #!/bin/bash
-# security_check.sh <eibnetmux> [outdir]: -S security file test on loopback (fake gateway, eibnetmux -s -t -e)
-B=$1; D=${2:-$(mktemp -d)}; mkdir -p $D; T=$(dirname "$0"); GW=25791; EIB=25790; TCP=25794; EIBD=25795
-cat > $D/sec.conf <<'X'
+# security_check.sh <eibnetmux> [outdir]: -S security file test on loopback (fake gateway, eibnetmux -s -t -u -e)
+# 2.0.12: once a section has rules, unmatched addresses are refused in all three servers; a missing or empty
+# section is open; SIGHUP and SIGUSR1 reload the file and close existing connections the new rules deny;
+# the unix socket is checked with the [clients] rules as 127.0.0.1
+B=$1; D=${2:-$(mktemp -d)}; mkdir -p $D; T=$(dirname "$0"); GW=${GW_PORT:-25791}; EIB=${EIB_PORT:-25790}; TCP=${TCP_PORT:-25794}; EIBD=${EIBD_PORT:-25795}; U=$D/enmx.sock
+cat > $D/a.conf <<'X'
 # test rules (loopback addresses)
 [eibnetip]
 allow: 127.0.0.10 / 255.255.255.255
@@ -19,21 +22,137 @@ allow: 127.0.0.0 / 255.255.255.0
 [users]
 someone: 1,0123456789abcdef0123456789abcdef
 X
+cat > $D/b.conf <<'X'
+[eibnetip]
+deny:  127.0.0.10 / 255.255.255.255
+allow: 127.0.0.0 / 255.255.255.0
+[clients]
+deny:  127.0.0.20 / 255.255.255.255
+allow: 127.0.0.21 / 255.255.255.255
+[eibd]
+deny:  127.0.0.20 / 255.255.255.255
+allow: 127.0.0.21 / 255.255.255.255
+X
+printf '# sections without rules: open\n[eibnetip]\n[clients]\n' > $D/c.conf
+cp $D/a.conf $D/sec.conf
+main() {
 python3 $T/fake_knx_gateway.py $GW > $D/gw.log 2>&1 & G=$!; sleep 1
-$B --eib_server=127.0.0.1:$EIB --tcp_server=127.0.0.1:$TCP --eibd_server=127.0.0.1:$EIBD --log_level=info,debug --log_dest=file:$D/e.log -S $D/sec.conf 127.0.0.1:$GW & M=$!; sleep 2
-echo "### [eibnetip]: .10 allow, .11 write, .12 read, .13 deny, .14 deny (no mask) before 'read: 127.0.0.0/24', .15 -> read via /24, 127.0.1.5 matches no rule"
+$B --eib_server=127.0.0.1:$EIB --tcp_server=127.0.0.1:$TCP --unix_server=$U --eibd_server=127.0.0.1:$EIBD --log_level=info,debug --log_dest=file:$D/e.log -S $D/sec.conf 127.0.0.1:$GW & M=$!; sleep 2
+echo "### 1. [eibnetip]: .10 allow, .11 write, .12 read, .13 deny, .14 deny (no mask), .15 read via /24, 127.0.1.5 matches no rule"
 python3 $T/sec_check.py $EIB 127.0.0.10 127.0.0.11 127.0.0.12 127.0.0.13 127.0.0.14 127.0.0.15 127.0.1.5
 echo "### fake gateway (= what reached the bus):"; grep TUNNELLING_REQUEST $D/gw.log | sed 's/^[0-9:]* //'
-echo "### [clients] (TCP $TCP): .13 deny, 127.0.0.0/24 allow, 127.0.1.5 matches no rule"
+echo "### 2. [clients] (TCP $TCP and unix socket = 127.0.0.1): .13 deny, 127.0.0.0/24 allow, 127.0.1.5 matches no rule"
 python3 $T/tcp_check.py $TCP 127.0.0.13 127.0.0.20 127.0.1.5
-echo "### [eibd] (TCP $EIBD): same rules"
+python3 $T/tcp_check.py $U unix
+echo "### 3. [eibd] (TCP $EIBD): same rules"
 python3 $T/tcp_check.py $EIBD 127.0.0.13 127.0.0.20 127.0.1.5
-echo "### reload with SIGUSR1: .10 now deny"
-sed -i 's/^allow: 127.0.0.10 .*/deny: 127.0.0.10 \/ 255.255.255.255/' $D/sec.conf; kill -USR1 $M; sleep 1
-python3 $T/sec_check.py $EIB 127.0.0.10 127.0.0.11 | head -1
-echo "### reload with an invalid line (CIDR mask): previous rules kept"
-sed -i "/^\[eibnetip\]/a allow: 127.0.0.10 / 24" $D/sec.conf; kill -USR1 $M; sleep 1
-python3 $T/sec_check.py $EIB 127.0.0.10 | head -1
+echo "### 4. SIGHUP reload while connected (from .10, .20, .21 and the unix socket): new rules deny .10 in [eibnetip],"
+echo "###    allow only .21 in [clients] and [eibd] (so .10, .20 and the unix socket = 127.0.0.1 are refused there)"
+python3 $T/sec_live.py $M HUP $D/b.conf $D/sec.conf $EIB $TCP $EIBD $U 127.0.0.10 127.0.0.20 127.0.0.21
+echo "### new connections after the reload:"
+python3 $T/sec_check.py $EIB 127.0.0.10 127.0.0.21 | head -2
+python3 $T/tcp_check.py $TCP 127.0.0.20 127.0.0.21; python3 $T/tcp_check.py $U unix; python3 $T/tcp_check.py $EIBD 127.0.0.20 127.0.0.21
+echo "### 5. SIGUSR1 reload to empty [eibnetip] and [clients] sections and no [eibd] section: everything open"
+cp $D/c.conf $D/sec.conf; kill -USR1 $M; sleep 1
+python3 $T/sec_check.py $EIB 127.0.1.5 | head -2
+python3 $T/tcp_check.py $TCP 127.0.1.5; python3 $T/tcp_check.py $U unix; python3 $T/tcp_check.py $EIBD 127.0.1.5
+echo "### 6. SIGHUP reload back to the first rules: 127.0.1.5 refused again"
+cp $D/a.conf $D/sec.conf; kill -HUP $M; sleep 1
+python3 $T/sec_check.py $EIB 127.0.1.5 127.0.0.10 | head -2
+python3 $T/tcp_check.py $TCP 127.0.1.5; python3 $T/tcp_check.py $EIBD 127.0.1.5
+echo "### 7. SIGHUP reload with an invalid line (CIDR mask): previous rules kept"
+sed -i "/^\[eibnetip\]/a allow: 127.0.1.5 / 24" $D/sec.conf; kill -HUP $M; sleep 1
+python3 $T/sec_check.py $EIB 127.0.1.5 | head -1
+kill -0 $M 2>/dev/null && echo "eibnetmux still running after 3 x SIGHUP and 1 x SIGUSR1: yes" || echo "eibnetmux still running: NO"
 kill -INT $M; wait $M; echo "eibnetmux exit status after SIGINT: $?"; kill $G; wait $G 2>/dev/null
-echo "### eibnetmux log (security lines):"; grep -E "WRN|ERR|CRT|FAT|security|Security|rule" $D/e.log | grep -v "Request from .* allowed" | sed 's/^[0-9/]* [0-9:.]* - //'
+echo "### eibnetmux log (security lines):"
+grep -E "WRN|ERR|CRT|FAT|[Ss]ecurity|Blocked|closed: not allowed|Signal|signal" $D/e.log | grep -v "allowed due to rule" | sed 's/^[0-9/]* [0-9:.]* - //' | uniq -c
+echo "### 8. reload without a security file:"
+python3 $T/fake_knx_gateway.py $GW > /dev/null 2>&1 & G=$!; sleep 1
+$B --eib_server=127.0.0.1:$EIB --log_level=info --log_dest=file:$D/e2.log 127.0.0.1:$GW & M=$!; sleep 2
+kill -HUP $M; sleep 1; kill -0 $M 2>/dev/null && echo "running after SIGHUP: yes" || echo "running after SIGHUP: NO"
+kill -INT $M; wait $M; echo "exit status $?"; kill $G; wait $G 2>/dev/null
+grep -E "nothing to reload" $D/e2.log | sed 's/^[0-9/]* [0-9:.]* - //'
+}
+main 2>&1 | tee $D/out.txt
+echo "### result: every expected line, in this order (ports, channels and the socket path normalised)"
+cat > $D/expected.txt <<'X'
+127.0.0.10  CONNECT: ok
+127.0.0.11  CONNECT: ok
+127.0.0.12  CONNECT: ok
+127.0.0.13  CONNECT: no response (dropped)
+127.0.0.14  CONNECT: no response (dropped)
+127.0.0.15  CONNECT: ok
+127.0.1.5   CONNECT: no response (dropped)
+127.0.0.10  group write 0/0/1: ack 0x00 (ok)                group read 0/1/1: ack 0x00 (ok)                T_Connect 1.1.10: ack 0x00 (ok)
+127.0.0.11  group write 0/0/2: ack 0x00 (ok)                group read 0/1/2: ack 0x00 (ok)                T_Connect 1.1.10: ack 0x05 (E_NOT_AUTHORIZED)
+127.0.0.12  group write 0/0/3: ack 0x05 (E_NOT_AUTHORIZED)  group read 0/1/3: ack 0x00 (ok)                T_Connect 1.1.10: ack 0x05 (E_NOT_AUTHORIZED)
+127.0.0.13  group write 0/0/4: -                            group read 0/1/4: -                            T_Connect 1.1.10: -
+127.0.0.14  group write 0/0/5: -                            group read 0/1/5: -                            T_Connect 1.1.10: -
+127.0.0.15  group write 0/0/6: ack 0x05 (E_NOT_AUTHORIZED)  group read 0/1/6: ack 0x00 (ok)                T_Connect 1.1.10: ack 0x05 (E_NOT_AUTHORIZED)
+127.0.1.5   group write 0/0/7: -                            group read 0/1/7: -                            T_Connect 1.1.10: -
+127.0.0.11  receives the group write 0/2/99 from 127.0.0.10: yes
+127.0.0.12  receives the group write 0/2/99 from 127.0.0.10: yes
+127.0.0.13  receives the group write 0/2/99 from 127.0.0.10: - (not connected)
+127.0.0.14  receives the group write 0/2/99 from 127.0.0.10: - (not connected)
+127.0.0.15  receives the group write 0/2/99 from 127.0.0.10: yes
+127.0.1.5   receives the group write 0/2/99 from 127.0.0.10: - (not connected)
+TUNNELLING_REQUEST seq=0 WRITE 0/0/1 data=81
+TUNNELLING_REQUEST seq=1 READ 0/1/1 data=00
+TUNNELLING_REQUEST seq=2 P2P 0.0.0 -> 1.1.10 tpdu=80
+TUNNELLING_REQUEST seq=3 P2P 0.0.0 -> 1.1.10 tpdu=81
+TUNNELLING_REQUEST seq=4 WRITE 0/0/2 data=81
+TUNNELLING_REQUEST seq=5 READ 0/1/2 data=00
+TUNNELLING_REQUEST seq=6 READ 0/1/3 data=00
+TUNNELLING_REQUEST seq=7 READ 0/1/6 data=00
+TUNNELLING_REQUEST seq=8 WRITE 0/2/99 data=81
+127.0.0.13  TCP TCPPORT: closed by eibnetmux (refused)
+127.0.0.20  TCP TCPPORT: accepted (kept open)
+127.0.1.5   TCP TCPPORT: closed by eibnetmux (refused)
+unix        unix SOCK: accepted (kept open)
+127.0.0.13  TCP EIBDPORT: closed by eibnetmux (refused)
+127.0.0.20  TCP EIBDPORT: accepted (kept open)
+127.0.1.5   TCP EIBDPORT: closed by eibnetmux (refused)
+127.0.0.10       KNXnet/IP channel before reload: open
+127.0.0.20       KNXnet/IP channel before reload: open
+127.0.0.21       KNXnet/IP channel before reload: open
+127.0.0.10       KNXnet/IP after reload: DISCONNECT_REQUEST from eibnetmux (closed)
+127.0.0.20       KNXnet/IP after reload: still open
+127.0.0.21       KNXnet/IP after reload: still open
+127.0.0.10 TCP   after reload: closed by eibnetmux
+127.0.0.10 eibd  after reload: closed by eibnetmux
+127.0.0.20 TCP   after reload: closed by eibnetmux
+127.0.0.20 eibd  after reload: closed by eibnetmux
+127.0.0.21 TCP   after reload: still open
+127.0.0.21 eibd  after reload: still open
+unix socket      after reload: closed by eibnetmux
+eibnetmux still running after SIGHUP: yes
+127.0.0.10  CONNECT: no response (dropped)
+127.0.0.21  CONNECT: ok
+127.0.0.20  TCP TCPPORT: closed by eibnetmux (refused)
+127.0.0.21  TCP TCPPORT: accepted (kept open)
+unix        unix SOCK: closed by eibnetmux (refused)
+127.0.0.20  TCP EIBDPORT: closed by eibnetmux (refused)
+127.0.0.21  TCP EIBDPORT: accepted (kept open)
+127.0.1.5   CONNECT: ok
+127.0.1.5   group write 0/0/1: ack 0x00 (ok)                group read 0/1/1: ack 0x00 (ok)                T_Connect 1.1.10: ack 0x00 (ok)
+127.0.1.5   TCP TCPPORT: accepted (kept open)
+unix        unix SOCK: accepted (kept open)
+127.0.1.5   TCP EIBDPORT: accepted (kept open)
+127.0.1.5   CONNECT: no response (dropped)
+127.0.0.10  CONNECT: ok
+127.0.1.5   TCP TCPPORT: closed by eibnetmux (refused)
+127.0.1.5   TCP EIBDPORT: closed by eibnetmux (refused)
+127.0.1.5   CONNECT: no response (dropped)
+eibnetmux still running after 3 x SIGHUP and 1 x SIGUSR1: yes
+eibnetmux exit status after SIGINT: 0
+CRT - 18 - Main - Error in new security definitions - keeping current set
+running after SIGHUP: yes
+exit status 0
+INF - 96 - Main - Reload requested, but no security file was given (-S) - nothing to reload
+X
+sed -E "s/(CONNECT: ok), channel .*/\1/; s|$U|SOCK|; s/TCP $TCP:/TCP TCPPORT:/; s/TCP $EIBD:/TCP EIBDPORT:/; s/^ *[0-9]+ (CRT - )/\1/" $D/out.txt > $D/out.norm
+awk 'NR==FNR { e[++n]=$0; next } i<n && $0==e[i+1] { i++ } END { if( i==n ) print "RESULT: PASS"; else { print "RESULT: FAIL - expected line " i+1 " not found (in order): " e[i+1]; exit 1 } }' $D/expected.txt $D/out.norm
+R=$?
 echo "(files in $D)"
+exit $R
