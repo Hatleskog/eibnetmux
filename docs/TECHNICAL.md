@@ -294,6 +294,22 @@ Item numbers are referenced in CHANGES.md.
       `ENMX_E_REGISTER_CLIENT`. The `enmx_close()` loop also stops on errors other than `EAGAIN` (before, it
       retried forever, for example on `EPIPE` in a program that ignores `SIGPIPE`).
 
+17. **Bug fixes (new in 2.0.14, from eibnetmux_light 1.0.0).**
+    * `clientDisconnect()` (`client.c`) and `serverShutdown()` (`server.c`) passed
+      `sizeof(EIBNETIP_HEADER) + sizeof(EIBNETIP_DISCONNECT_REQUEST)` to `eibNetIpSendControl()`, which adds the
+      header itself, so the frame was 22 bytes with a total length of 22 in the header. KNX IP interfaces drop a
+      DISCONNECT_REQUEST that is not 16 bytes, so the tunnel stayed allocated until the interface's 120 s
+      timeout. The length is now `sizeof(EIBNETIP_DISCONNECT_REQUEST)`.
+    * `handleTunneling()` (`eibnetip.c`), server branch: `keep_buffer` was set to TRUE for every cEMI code, but
+      only L_Data.req and L_Data.ind queue `rcvdata`. For other codes (for example M_PropRead.req on a tunnel
+      channel) the caller (`server.c`) gave the buffer up and allocated a new one, so one buffer leaked per
+      frame. Other codes now return `keep_buffer` FALSE and the buffer is reused.
+    * `getConnectionId()` (`util.c`): after a roll-over it built a list of used ids with `eibGetUsedIds()`,
+      `socketGetUsedIds()` and `eibdGetUsedIds()`, which got `uint32_t **` but wrote through `*array[n]` and
+      reallocated a local copy (and `eibdGetUsedIds()` had no NULL check). They are replaced by
+      `eibIdInUse()`, `socketIdInUse()` and `eibdIdInUse()`; `getConnectionId()` increments (skipping 0) until
+      an id is not in use. Before a roll-over the ids are the same as before (1, 2, 3, ...).
+
 ## openHAB KNX binding pointing to eibnetmux
 openHAB on the same host (`things/knx.things`). Only the bridge changes; the KNX device things and items stay the same:
 ```
@@ -386,4 +402,9 @@ Limits of eibnetmux's EIBnet/IP server. These are inherited from 2.0.3:
   example the `bin` directory of an install) runs parallel eibread/eibcommand workers and two bus
   monitors. It also kills monitor clients with `kill -9` to exercise the disconnect paths. It reports failures,
   the thread count, sanitizer output and whether shutdown was clean.
+* 2.0.14: `test/shutdown_check.sh <eibnetmux>` stops eibnetmux with `SIGTERM` while a KNXnet/IP client is
+  connected; the gateway and the client must each get a 16-byte DISCONNECT_REQUEST (`fake_knx_gateway.py`
+  ignores other lengths). `test/leak_check.sh <eibnetmux> [count]` runs `leak_probe.py`: count (default 10000)
+  M_PropRead.req on a tunnel channel, then on a device management connection; VmRSS growth after the first
+  1000 frames must stay under 64 kB. Both accept `MUX_PREFIX` / `MUX_ARGS`.
 

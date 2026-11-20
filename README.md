@@ -56,6 +56,10 @@ details.
   gets an error instead of being killed by `SIGPIPE`, and `enmx_errormessage()` returns the right text for
   codes -19 to -26. Documentation brought up to date (INSTALL, man pages, security example, webmon marked
   unmaintained).
+- **2.0.14:** bug fixes only. DISCONNECT_REQUEST had the wrong length (22 instead of 16 bytes), so KNX IP
+  interfaces ignored it and kept the tunnel until its timeout (a quick restart could then fail with "no more
+  connections"). A receive buffer leaked for every tunnelling request that is not forwarded (for example ETS's
+  M_PropRead.req). The connection id roll-over after 2^32 connections is fixed.
 
 ## Building
 
@@ -464,6 +468,13 @@ test/security_check.sh eibnetmux/eibnetmux         # -S: allow/write/read/deny, 
                                                    # maxauth deny; RESULT: PASS/FAIL
 test/address_check.sh eibnetmux/eibnetmux -A 127.0.0.2   # own address in the KNXnet/IP packets
 test/sighup_check.sh eibnetmux/eibnetmux           # SIGHUP reloads the security file, eibnetmux keeps running
+```
+
+Shutdown and memory checks (2.0.14):
+
+```bash
+test/shutdown_check.sh eibnetmux/eibnetmux         # SIGTERM: valid 16-byte DISCONNECT_REQUEST to gateway and client
+test/leak_check.sh eibnetmux/eibnetmux 10000       # not forwarded tunnel frames / device management: RSS stays flat
 ```
 
 `security_check.sh` uses the loopback addresses 127.0.0.10–30 and 127.0.1.5 as client addresses (Linux routes

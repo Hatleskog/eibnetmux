@@ -5,6 +5,24 @@ Item numbers such as "(item 13)" refer to [docs/TECHNICAL.md](docs/TECHNICAL.md)
 in detail. The upstream history before 2.0.4 is in `Changelog` (up to 1.9.11), `client_lib/Changelog` and
 `webmon/Changelog`; the client samples' history is in `client_samples/Changelog`.
 
+## 2.0.14
+Bug fixes only (item 17), backported from eibnetmux_light 1.0.0; no other change in behaviour, options or
+interfaces.
+- DISCONNECT_REQUEST was 6 bytes too long (22 instead of 16; the header was counted twice), both to the KNX IP
+  interface when eibnetmux stops and to the KNXnet/IP clients when its server shuts down. KNX IP interfaces
+  ignore such a request, so the tunnel stayed allocated in the interface until its 120 s timeout; with all its
+  tunnels in use, a quick restart got E_NO_MORE_CONNECTIONS (status 0x24) for up to two minutes. Inherited from
+  2.0.3.
+- A receive buffer leaked for every TUNNELLING_REQUEST on a server tunnel channel whose cEMI message is neither
+  L_Data.req nor L_Data.ind (for example M_PropRead.req from ETS): about 80 bytes per frame (700 kB per 9000
+  frames). The buffer is now reused.
+- The connection id roll-over (after 2^32 connections) no longer goes through the broken `*GetUsedIds()`
+  helpers (they wrote through a wrong pointer); ids still in use are skipped.
+- Tests: `test/fake_knx_gateway.py` ignores a DISCONNECT_REQUEST of the wrong length, like a real interface. New
+  `test/shutdown_check.sh` (valid DISCONNECT_REQUEST to the gateway and to a client on `SIGTERM`) and
+  `test/leak_check.sh` (10000 M_PropRead.req on a tunnel channel and on a device management connection, the RSS
+  must stay flat). 2.0.13 fails both.
+
 ## 2.0.13
 - `-i` / `--user` and `-g` / `--group` (item 16): an unknown user or group name is an error. eibnetmux prints
   `Unknown user 'name' for -i/--user` (or `Unknown group ...`) and the usage and exits with status 255 while
