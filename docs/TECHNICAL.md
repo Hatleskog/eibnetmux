@@ -310,6 +310,30 @@ Item numbers are referenced in CHANGES.md.
       `eibIdInUse()`, `socketIdInUse()` and `eibdIdInUse()`; `getConnectionId()` increments (skipping 0) until
       an id is not in use. Before a roll-over the ids are the same as before (1, 2, 3, ...).
 
+18. **Bug fixes (new in 2.0.15, from eibnetmux_light 1.0.1).**
+    * `queueAddRequestOwner()` (`queue.c`): `pending_eibnet &= 0xfe` was meant to clear channel 0 but also
+      cleared bits 8..31 of the 32-bit `connmask_t`, so KNXnet/IP server clients on channel 8 and above never got
+      frames from the bus. Now `&= ~(connmask_t)1`; all channel mask shifts use `(connmask_t)1` /
+      `(clientmask_t)1`.
+    * `EIBnetIPProtocolHandler()` (`eibnetip.c`) discards packets shorter than the minimum for their service
+      type (`minimumLength()`); `handleTunneling()` requires a 4-byte connection header and, for L_Data
+      frames, a length field that fits the frame (`validLData()`). Before, an 11-byte TUNNELLING_REQUEST made
+      `eibNetModifyRequest()` write past its buffer. `handleConnectRequest()` requires 8-byte HPAIs and a CRI
+      that fits (the length fields were used as offsets), refuses an unknown connection type with
+      E_CONNECTION_TYPE and answers errors with channel id + status only. `handleDisconnectRequest()` answers
+      an unknown channel with E_CONNECTION_ID.
+    * `EIBNETIP_FRAME_SIZE` (receive buffer) 64 -> 512 bytes; longer frames were truncated and dropped.
+    * `Shutdown()` sets exit status 1 (fatal errors); a KNXnet/IP server bind failure calls `Shutdown()` (before,
+      only the server thread ended). A failing source address lookup in `clientConnect()` is a normal, retried
+      connect failure instead of a fatal error.
+    * `setupSignalling()` (`common.c`) allocates once; `releaseSignalling()` is gone (it leaked per reconnect and
+      freed the condition at shutdown while a thread could wait on it).
+    * The forwarders (`client.c`, `server.c`) send a DISCONNECT_REQUEST and log a warning when they give up after
+      3 unacknowledged attempts (before: silent clear). `serverDisconnect()` is shared with `serverShutdown()`.
+    * DIB device status 0 (was 1, programming mode). Netlink socket closed on errors, `RTM_PAYLOAD()` for the
+      route attributes (`network.c`). Missing log arguments (`msgMemory`, `msgEIBnetSocket`, `msgInitThread`,
+      `msgEIBDBadCommand`) and debug format types.
+
 ## openHAB KNX binding pointing to eibnetmux
 openHAB on the same host (`things/knx.things`). Only the bridge changes; the KNX device things and items stay the same:
 ```

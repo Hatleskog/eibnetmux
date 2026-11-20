@@ -5,6 +5,30 @@ Item numbers such as "(item 13)" refer to [docs/TECHNICAL.md](docs/TECHNICAL.md)
 in detail. The upstream history before 2.0.4 is in `Changelog` (up to 1.9.11), `client_lib/Changelog` and
 `webmon/Changelog`; the client samples' history is in `client_samples/Changelog`.
 
+## 2.0.15
+Bug fixes only (item 18), backported from eibnetmux_light 1.0.1 (found in a second review with fuzzing and
+AddressSanitizer); no change in options or interfaces.
+- KNXnet/IP server clients on channel 8 and above never got frames from the bus: the queue cleared bits 8..31 of
+  the 32-bit channel mask. Only visible with more than 7 simultaneous connections. Inherited from 2.0.3.
+- Packets too short for their service type are discarded. An 11..19-byte TUNNELLING_REQUEST on an open channel
+  wrote past the end of a heap buffer; malformed L_Data frames and connection headers of the wrong length are
+  discarded without acknowledgement. CONNECT_REQUEST HPAI and CRI length fields were used as offsets without
+  checks (heap over-read); both HPAIs must now be 8 bytes and the CRI must fit.
+- Frames over 64 bytes were truncated by the receive buffer and dropped; the buffer is now 512 bytes.
+- An unknown connection type in CONNECT_REQUEST is refused with E_CONNECTION_TYPE (before: connected). Error
+  responses to CONNECT_REQUEST carry only channel id and status (before: 2 bytes of uninitialised memory along).
+  DISCONNECT_REQUEST for an unknown channel: E_CONNECTION_ID (before: E_NO_ERROR).
+- Fatal errors end the process with exit status 1 (before: 0, so systemd's `Restart=on-failure` did not restart
+  it); when the KNXnet/IP server port cannot be bound eibnetmux exits (before: kept running without that
+  server). A missing route to the KNX IP interface (e.g. at boot) is retried instead of being fatal.
+- A frame not acknowledged after 3 attempts now ends the connection with a DISCONNECT_REQUEST and a warning
+  (before: dropped silently, the interface kept the tunnel up to 120 s).
+- The tunnel client leaked a mutex and condition per reconnect and freed them at shutdown while a thread could
+  still wait on them; the DIB claimed programming mode; the netlink socket leaked on errors; missing log
+  arguments in error paths (`msgEIBDBadCommand` for an unknown eibd command printed an integer as a string).
+- Tests: new `test/robust_check.sh` / `test/robust_probe.py`; `test/fake_knx_gateway.py` echoes long group
+  writes. 2.0.14 fails the channel >= 8 check.
+
 ## 2.0.14
 Bug fixes only (item 17), backported from eibnetmux_light 1.0.0; no other change in behaviour, options or
 interfaces.

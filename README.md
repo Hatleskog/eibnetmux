@@ -60,6 +60,11 @@ details.
   interfaces ignored it and kept the tunnel until its timeout (a quick restart could then fail with "no more
   connections"). A receive buffer leaked for every tunnelling request that is not forwarded (for example ETS's
   M_PropRead.req). The connection id roll-over after 2^32 connections is fixed.
+- **2.0.15:** bug fixes only (from eibnetmux_light 1.0.1). KNXnet/IP clients on channel 8 and above got no
+  frames from the bus; short or malformed packets could write or read past heap buffers; frames over 64 bytes
+  were dropped; unknown connection types were accepted. Fatal errors and a busy KNXnet/IP port now end the
+  process with exit status 1; a frame not acknowledged after 3 attempts now ends the connection with a
+  DISCONNECT_REQUEST.
 
 ## Building
 
@@ -470,11 +475,12 @@ test/address_check.sh eibnetmux/eibnetmux -A 127.0.0.2   # own address in the KN
 test/sighup_check.sh eibnetmux/eibnetmux           # SIGHUP reloads the security file, eibnetmux keeps running
 ```
 
-Shutdown and memory checks (2.0.14):
+Shutdown and memory checks (2.0.14), malformed input (2.0.15):
 
 ```bash
 test/shutdown_check.sh eibnetmux/eibnetmux         # SIGTERM: valid 16-byte DISCONNECT_REQUEST to gateway and client
 test/leak_check.sh eibnetmux/eibnetmux 10000       # not forwarded tunnel frames / device management: RSS stays flat
+test/robust_check.sh eibnetmux/eibnetmux           # 10 clients, 100-byte frames, short/malformed packets, fuzz-lite, port in use
 ```
 
 `security_check.sh` uses the loopback addresses 127.0.0.10–30 and 127.0.1.5 as client addresses (Linux routes
