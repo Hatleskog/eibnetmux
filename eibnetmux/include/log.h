@@ -143,6 +143,9 @@ typedef enum _eLogMsgId {
     msgSecurityBlock,
     msgInternalQueue,
     msgTransportConnection,
+    msgSecurityNoRule,
+    msgSecurityClosed,
+    msgConfigNoSecurityFile,
 } eLogMsgId;
 
 

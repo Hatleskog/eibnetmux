@@ -284,6 +284,48 @@ static void terminateConnection( int socketid )
 }
 
 
+/*
+ * SocketSecurityReload (2.0.12)
+ *
+ * called by the main thread after new security rules were installed (SIGHUP/SIGUSR1):
+ * TCP and unix socket connections (unix = 127.0.0.1) whose client the new [clients] rules deny are shut down;
+ * the handler thread sees the closed socket and cleans up
+ */
+void SocketSecurityReload( void )
+{
+    struct sockaddr_storage peer;
+    socklen_t               peerlen;
+    uint32_t                ip;
+    int                     loop;
+    int                     rule;
+    char                    ip_text[BUFSIZE_IPADDR];
+    
+    if( socketcon == NULL ) {
+        return;
+    }
+    for( loop = 0; loop < config.socketclients; loop++ ) {
+        if( socketcon[loop].socket == 0 ) {
+            continue;
+        }
+        peerlen = sizeof( peer );
+        if( getpeername( socketcon[loop].socket, (struct sockaddr *)&peer, &peerlen ) != 0 ) {
+            continue;
+        }
+        if( peer.ss_family == AF_INET ) {
+            ip = ((struct sockaddr_in *)&peer)->sin_addr.s_addr;
+        } else if( peer.ss_family == AF_UNIX ) {
+            ip = htonl( INADDR_LOOPBACK );
+        } else {
+            continue;
+        }
+        if( securityCheck( config.secClients, ip, &rule ) == secAddrTypeDeny ) {
+            logInfo( THIS_MODULE, msgSecurityClosed, socketcon[loop].connectionid, ip_addr( ip, ip_text ));
+            shutdown( socketcon[loop].socket, SHUT_RDWR );
+        }
+    }
+}
+
+
 /**
  * Return list of all allocated connection ids
  **/
@@ -1598,7 +1640,7 @@ void *SocketTCP( void *arg )
     int                     addr_len;
     int                     tmp;
     char                    ip_text[BUFSIZE_IPADDR];
-    sSecurityAddr           *p_secAddr;
+    int                     rule;
     
     logInfo( THIS_MODULE, msgStartupTCPServer );
 
@@ -1705,26 +1747,19 @@ void *SocketTCP( void *arg )
         logVerbose( THIS_MODULE, msgSocketConnection, ip_addr( (uint32_t)client.sin_addr.s_addr, ip_text ), ntohs( client.sin_port ));
         
         /*
-         * security check
+         * security check (2.0.12: once [clients] has rules, an address that matches none is closed like 'deny')
          */
-        if( config.secClients != NULL ) {
-            for( p_secAddr = config.secClients; p_secAddr != NULL; p_secAddr = p_secAddr->next ) {
-                if( (client.sin_addr.s_addr & p_secAddr->mask) == p_secAddr->address ) {
-                    // matching rule found
-                    break;
-                }
+        if( securityCheck( config.secClients, client.sin_addr.s_addr, &rule ) == secAddrTypeDeny ) {
+            // blocked address - skip request
+            if( rule >= 0 ) {
+                logVerbose( THIS_MODULE, msgSecurityBlock, ip_addr( client.sin_addr.s_addr, ip_text ), ntohs( client.sin_port ), rule );
+            } else {
+                logVerbose( THIS_MODULE, msgSecurityNoRule, ip_addr( client.sin_addr.s_addr, ip_text ), ntohs( client.sin_port ));
             }
-            if( p_secAddr != NULL ) {
-                // what does rule prescribe?
-                if( p_secAddr->type == secAddrTypeDeny ) {
-                    // blocked address - skip request
-                    logVerbose( THIS_MODULE, msgSecurityBlock, ip_addr( client.sin_addr.s_addr, ip_text ), ntohs( client.sin_port ), p_secAddr->rule );
-                    close( sock_con );
-                    continue;
-                } else {
-                    logDebug( THIS_MODULE, "Request from %s:%d allowed due to rule %d", ip_addr( client.sin_addr.s_addr, ip_text ), ntohs( client.sin_port ), p_secAddr->rule );
-                }
-            }
+            close( sock_con );
+            continue;
+        } else if( rule >= 0 ) {
+            logDebug( THIS_MODULE, "Request from %s:%d allowed due to rule %d", ip_addr( client.sin_addr.s_addr, ip_text ), ntohs( client.sin_port ), rule );
         }
         
         // start handler thread
@@ -1755,6 +1790,7 @@ void *SocketUnix( void *arg )
     int                     sock_con;
     int                     addr_len;
     int                     i;
+    int                     rule;
     struct stat             stat_buf;
     
     logInfo( THIS_MODULE, msgStartupUnixServer );
@@ -1863,6 +1899,20 @@ void *SocketUnix( void *arg )
             continue;
         }
         logVerbose( THIS_MODULE, msgSocketConnection, client.sun_path, 0 );
+        
+        /*
+         * security check (2.0.12): a unix socket client has no IP address; the [clients] rules are applied
+         * to it as if it came from 127.0.0.1
+         */
+        if( securityCheck( config.secClients, htonl( INADDR_LOOPBACK ), &rule ) == secAddrTypeDeny ) {
+            if( rule >= 0 ) {
+                logVerbose( THIS_MODULE, msgSecurityBlock, "unix socket (as 127.0.0.1)", 0, rule );
+            } else {
+                logVerbose( THIS_MODULE, msgSecurityNoRule, "unix socket (as 127.0.0.1)", 0 );
+            }
+            close( sock_con );
+            continue;
+        }
 
         // start handler thread
         threadargs = allocMemory( THIS_MODULE, sizeof( sThreadArgs ), "Thread args" );     // will be freed in SocketHandler()

@@ -193,6 +193,9 @@ static char *messages[] = {
     /* msgSecurityBlock     */      "Blocked request from %s:%d (rule %d)",
     /* msgInternalQueue     */      "WARNING: Tried to remove request from queue although it hasn't been handled by all threads. Possible memory leak!",
     /* msgTransportConnection */    "Transport connection: %s",
+    /* msgSecurityNoRule    */      "Blocked request from %s:%d (no matching rule)",
+    /* msgSecurityClosed    */      "Connection %d from %s closed: not allowed by the reloaded security rules",
+    /* msgConfigNoSecurityFile */   "Reload requested, but no security file was given (-S) - nothing to reload",
 };
 
 

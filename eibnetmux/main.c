@@ -285,6 +285,7 @@ int main(int argc, char **argv )
     sigaddset( &signal_set, SIGUSR2 );
     sigaddset( &signal_set, SIGINT );
     sigaddset( &signal_set, SIGPIPE );
+    sigaddset( &signal_set, SIGHUP );       // 2.0.12: SIGHUP reloads the security file (before, it terminated eibnetmux)
     pth_sigmask( SIG_SETMASK, &signal_set, NULL );
     signal( SIGPIPE, SIG_IGN );
     
@@ -419,8 +420,9 @@ int main(int argc, char **argv )
     sigaddset( &signal_set, SIGTERM );
     sigaddset( &signal_set, SIGUSR1 );
     sigaddset( &signal_set, SIGUSR2 );
+    sigaddset( &signal_set, SIGHUP );
     pth_sigmask( SIG_UNBLOCK, &signal_set, NULL );
-    logDebug( THIS_MODULE, "Waiting for signals: shutdown (SIGINT), reload (SIGUSR1), or dump debug log (SIGUSR2)" );
+    logDebug( THIS_MODULE, "Waiting for signals: shutdown (SIGINT, SIGTERM), reload (SIGHUP, SIGUSR1), or dump debug log (SIGUSR2)" );
 #ifdef WITH_MEMORY
     dynmem = sbrk( 0 );
     logDebug( THIS_MODULE, "dynmem = 0x%0*lx", sizeof( dynmem ) *2, dynmem );
@@ -431,9 +433,11 @@ int main(int argc, char **argv )
         dynmem = sbrk( 0 );
         logDebug( THIS_MODULE, "dynmem = 0x%0*lx", sizeof( dynmem ) *2, dynmem );
 #endif
-        if( signal_id == SIGUSR1 ) {
-            // reload security configuration
-            if( (secConf_new = configReadSecurity()) != NULL ) {
+        if( signal_id == SIGUSR1 || signal_id == SIGHUP ) {
+            // reload security configuration (SIGHUP since 2.0.12)
+            if( config.security_file == NULL ) {
+                logInfo( THIS_MODULE, msgConfigNoSecurityFile );
+            } else if( (secConf_new = configReadSecurity()) != NULL ) {
                 // first copy old config so we can release it later
                 secConf_old = allocMemory( THIS_MODULE, sizeof( sSecurityConfig ), "Security old" );
                 secConf_old->secEIBnetip = config.secEIBnetip;
@@ -472,6 +476,10 @@ int main(int argc, char **argv )
                 // release memory of old config
                 configSecurityReleaseMemory( secConf_old );
                 logInfo( THIS_MODULE, msgConfigSecurity );
+                // 2.0.12: close existing connections that the new rules deny
+                EIBnetServerSecurityReload();
+                SocketSecurityReload();
+                EIBDSecurityReload();
             } else {
                 logCritical( THIS_MODULE, msgConfigSecurityError );
             }

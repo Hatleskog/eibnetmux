@@ -125,6 +125,50 @@ static void serverShutdown( void )
 
 
 /*
+ * EIBnetServerSecurityReload (2.0.12)
+ *
+ * called by the main thread after new security rules were installed (SIGHUP/SIGUSR1):
+ * tunnelling and device management connections whose client (UDP source of its CONNECT_REQUEST) the new
+ * [eibnetip] rules deny get a DISCONNECT_REQUEST and are closed; the rights of the others follow the new
+ * rules from their next frame on (they are checked for every datagram)
+ */
+void EIBnetServerSecurityReload( void )
+{
+    EIBNETIP_DISCONNECT_REQUEST     disconn;
+    eSecAddrType                    secType;
+    int                             loop;
+    int                             rule;
+    char                            ip_text[BUFSIZE_IPADDR];
+    
+    if( !(config.servers & SERVER_EIBNET) ) {
+        return;
+    }
+    for( loop = 1; loop <= EIBNETIP_MAXCONNECTIONS; loop++ ) {
+        if( eibcon[loop].channelid == 0 || eibcon[loop].loopback == loopbackOn || eibcon[loop].connectSrcIp == 0 ) {
+            continue;
+        }
+        secType = securityCheck( config.secEIBnetip, eibcon[loop].connectSrcIp, &rule );
+        if( secType != secAddrTypeDeny ) {
+            continue;
+        }
+        logInfo( THIS_MODULE, msgSecurityClosed, eibcon[loop].connectionid, ip_addr( eibcon[loop].connectSrcIp, ip_text ));
+        memset( &disconn, 0, sizeof( disconn ));
+        disconn.channelid = eibcon[loop].channelid;
+        disconn.status = E_NO_ERROR;
+        disconn.control_endpoint.structlength = sizeof( EIBNETIP_HPAI );
+        disconn.control_endpoint.hostprotocol = IPV4_UDP;
+        disconn.control_endpoint.ip           = eibcon[loop].ipSource;
+        disconn.control_endpoint.port         = htons( config.eib_port );
+        statsTotalSent++;
+        (void) eibNetIpSendControl( EIBNETIP_SERVER, NULL,
+                                    (eibcon[loop].hpaiControl.ip != 0) ? &eibcon[loop].hpaiControl : &eibcon[loop].hpai,
+                                    DISCONNECT_REQUEST, (uint8_t *)&disconn, sizeof( disconn ));
+        eibNetClearConnection( &eibcon[loop], 0 );
+    }
+}
+
+
+/*
  * eibServerForward thread
  * 
  * our eibnet/ip client puts tunneling requests it receives from the remote server on the server queue
@@ -473,8 +517,8 @@ void *EIBnetServer( void *arg )
     int                     tmp;
     char                    *dump;
     char                    ip_text[BUFSIZE_IPADDR];
-    sSecurityAddr           *p_secAddr;
     eSecAddrType            secType;
+    int                     rule;
     
     logInfo( THIS_MODULE, msgStartupEIBnetServer );
 
@@ -604,27 +648,20 @@ void *EIBnetServer( void *arg )
         len = (int)bytes_read;
         
         /*
-         * security check
+         * security check (2.0.12: once [eibnetip] has rules, an address that matches none is dropped like 'deny',
+         * so it cannot open a channel and gets no bus traffic)
          */
-        if( config.secEIBnetip != NULL ) {
-            for( p_secAddr = config.secEIBnetip; p_secAddr != NULL; p_secAddr = p_secAddr->next ) {
-                if( (client.sin_addr.s_addr & p_secAddr->mask) == p_secAddr->address ) {
-                    // matching rule found
-                    break;
-                }
+        secType = securityCheck( config.secEIBnetip, client.sin_addr.s_addr, &rule );
+        if( secType == secAddrTypeDeny ) {
+            // blocked address - skip request
+            if( rule >= 0 ) {
+                logVerbose( THIS_MODULE, msgSecurityBlock, ip_addr( client.sin_addr.s_addr, ip_text ), ntohs( client.sin_port ), rule );
+            } else {
+                logVerbose( THIS_MODULE, msgSecurityNoRule, ip_addr( client.sin_addr.s_addr, ip_text ), ntohs( client.sin_port ));
             }
-            if( p_secAddr != NULL ) {
-                // what does rule prescribe?
-                if( p_secAddr->type == secAddrTypeDeny ) {
-                    // blocked address - skip request
-                    logVerbose( THIS_MODULE, msgSecurityBlock, ip_addr( client.sin_addr.s_addr, ip_text ), ntohs( client.sin_port ), p_secAddr->rule );
-                    continue;
-                } else {
-                    logDebug( THIS_MODULE, "Request from %s:%d allowed due to rule %d", ip_addr( client.sin_addr.s_addr, ip_text ), ntohs( client.sin_port ), p_secAddr->rule );
-                }
-            }
-        } else {
-        	p_secAddr = NULL;
+            continue;
+        } else if( rule >= 0 ) {
+            logDebug( THIS_MODULE, "Request from %s:%d allowed due to rule %d", ip_addr( client.sin_addr.s_addr, ip_text ), ntohs( client.sin_port ), rule );
         }
         
         routeBack( buf, len, &client );
@@ -634,13 +671,12 @@ void *EIBnetServer( void *arg )
         free( dump );
         statsTotalReceived++;
         if( len >= 0 ) {
-            secType = (p_secAddr != NULL) ? p_secAddr->type : config.defaultAuthEIBnet;
             if( secType > config.maxAuthEIBnet ) {
                 secType = config.maxAuthEIBnet;
             }
             if( (tmp = EIBnetIPProtocolHandler( EIBNETIP_SERVER, buf, len, secType )) != 0 ) {
             	if( tmp == -2 ) {
-                    logVerbose( THIS_MODULE, msgSecurityBlock, ip_addr( client.sin_addr.s_addr, ip_text ), ntohs( client.sin_port ), (p_secAddr != NULL) ? p_secAddr->rule : -1 );
+                    logVerbose( THIS_MODULE, msgSecurityBlock, ip_addr( client.sin_addr.s_addr, ip_text ), ntohs( client.sin_port ), rule );
             	}  else if( tmp > 0 ) {
 	                // request has not finished completely
 	                // allocate new buffer

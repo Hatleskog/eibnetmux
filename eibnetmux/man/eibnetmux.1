@@ -65,6 +65,8 @@ clients. The default is all addresses, port 4390.
 Activate the UNIX socket server for
 .B eibnetmux
 clients. The default path is /tmp/eibnetmux.
+The \fB[clients]\fR security rules apply to UNIX socket clients as if they connected from 127.0.0.1;
+access is also limited by the permissions of the socket file.
 
 .TP
 .B \-e, \-\-eibd_server[=[ip][:port]]
@@ -138,7 +140,7 @@ If set,
 .B eibnetmux
 reads this file for security definitions (IP address based access rules). See
 .BR eibnetmux_security (5)
-for more information.
+for more information. The file is read again on \fISIGHUP\fR or \fISIGUSR1\fR.
 
 .TP
 .B \-A, \-\-address=<ip_address>
@@ -265,8 +267,13 @@ Write all log messages to standard error, e.g. to the systemd journal.
 .B SIGINT, SIGTERM
 clean shutdown (the tunnel to the KNX interface is disconnected)
 .TP
-.B SIGUSR1
-reload the security file; on an error the current rules are kept
+.B SIGHUP, SIGUSR1
+reload the security file (\fB\-S\fR); on an error the current rules are kept.
+New rules apply to new requests at once; existing connections that the new rules deny are closed
+(see
+.BR eibnetmux_security (5)).
+Nothing else is reloaded; the log is not reopened.
+Without \fB\-S\fR the signal is logged and ignored.
 .TP
 .B SIGUSR2
 dump the ring buffer to the log

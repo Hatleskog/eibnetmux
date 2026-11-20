@@ -40,6 +40,7 @@ extern int      ConfigLoad( int argc, char **argv );
 extern void     configRelease( void );
 extern sSecurityConfig *configReadSecurity( void );
 extern void     configSecurityReleaseMemory( sSecurityConfig *secConf );
+extern eSecAddrType securityCheck( sSecurityAddr *rules, uint32_t ip, int *rule );
 extern void     Usage( FILE *fp, char *progname );
 
 // network.c
@@ -70,6 +71,7 @@ extern int      readFromSocket( void *logger, int sock, int clientid, void *ptr,
 // server.c
 extern char     *EIBnetServerStatus( void );
 extern void     *EIBnetServer( void *arg );
+extern void     EIBnetServerSecurityReload( void );
 
 // client.c
 extern char     *EIBnetClientStatus( void );
@@ -87,11 +89,13 @@ extern unsigned char *eibNetModifyRequest( void *, unsigned char *buf, uint16_t 
 extern void     *SocketTCP( void *arg );
 extern void     *SocketUnix( void *arg );
 extern int      socketGetUsedIds( void *system, uint32_t **array, int entries );
+extern void     SocketSecurityReload( void );
 
 // eibdserver.c
 extern int      eibdGetUsedIds( void *system, uint32_t **array, int entries );
 extern char     *eibdServerStatus( void );
 extern void     *EIBDListener( void *arg );
+extern void     EIBDSecurityReload( void );
 
 /*
  * global variables declarations

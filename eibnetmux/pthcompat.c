@@ -331,6 +331,7 @@ int pth_init( void )
     sigaddset( &managed_signals, SIGTERM );
     sigaddset( &managed_signals, SIGUSR1 );
     sigaddset( &managed_signals, SIGUSR2 );
+    sigaddset( &managed_signals, SIGHUP );      /* 2.0.12: reload, like SIGUSR1 */
     wake_sig = SIGRTMIN;
     memset( &sa, 0, sizeof( sa ));
     sa.sa_handler = wake_handler;       /* no SA_RESTART: interrupts ppoll() */

@@ -220,6 +220,40 @@ static void eibdTerminateConnection( int clientid )
 }
 
 
+/*
+ * EIBDSecurityReload (2.0.12)
+ *
+ * called by the main thread after new security rules were installed (SIGHUP/SIGUSR1):
+ * connections whose client the new [eibd] rules deny are shut down (the handler thread sees the closed socket
+ * and cleans up); the rights of the others stay as they were when they connected
+ */
+void EIBDSecurityReload( void )
+{
+    struct sockaddr_in      peer;
+    socklen_t               peerlen;
+    int                     loop;
+    int                     rule;
+    char                    ip_text[BUFSIZE_IPADDR];
+    
+    if( eibdcon == NULL ) {
+        return;
+    }
+    for( loop = 0; loop < config.eibdclients; loop++ ) {
+        if( eibdcon[loop].socket == 0 ) {
+            continue;
+        }
+        peerlen = sizeof( peer );
+        if( getpeername( eibdcon[loop].socket, (struct sockaddr *)&peer, &peerlen ) != 0 || peer.sin_family != AF_INET ) {
+            continue;
+        }
+        if( securityCheck( config.secEIBD, peer.sin_addr.s_addr, &rule ) == secAddrTypeDeny ) {
+            logInfo( THIS_MODULE, msgSecurityClosed, eibdcon[loop].connectionid, ip_addr( peer.sin_addr.s_addr, ip_text ));
+            shutdown( eibdcon[loop].socket, SHUT_RDWR );
+        }
+    }
+}
+
+
 /**
  * Return list of all allocated connection ids
  **/
@@ -982,7 +1016,7 @@ void *EIBDListener( void *arg )
     int                     addr_len;
     int                     tmp;
     char                    ip_text[BUFSIZE_IPADDR];
-    sSecurityAddr           *p_secAddr;
+    int                     rule;
     eSecAddrType            secType;
     
     logInfo( THIS_MODULE, msgStartupEIBDServer );
@@ -1056,32 +1090,23 @@ void *EIBDListener( void *arg )
         logVerbose( THIS_MODULE, msgSocketConnection, ip_addr( (uint32_t)client.sin_addr.s_addr, ip_text ), ntohs( client.sin_port ));
         
         /*
-         * security check
+         * security check (2.0.12: once [eibd] has rules, an address that matches none is closed like 'deny')
          */
-        if( config.secEIBD != NULL ) {
-            for( p_secAddr = config.secEIBD; p_secAddr != NULL; p_secAddr = p_secAddr->next ) {
-                if( (client.sin_addr.s_addr & p_secAddr->mask) == p_secAddr->address ) {
-                    // matching rule found
-                    break;
-                }
+        secType = securityCheck( config.secEIBD, client.sin_addr.s_addr, &rule );
+        if( secType == secAddrTypeDeny ) {
+            // blocked address - skip request
+            if( rule >= 0 ) {
+                logVerbose( THIS_MODULE, msgSecurityBlock, ip_addr( client.sin_addr.s_addr, ip_text ), ntohs( client.sin_port ), rule );
+            } else {
+                logVerbose( THIS_MODULE, msgSecurityNoRule, ip_addr( client.sin_addr.s_addr, ip_text ), ntohs( client.sin_port ));
             }
-            if( p_secAddr != NULL ) {
-                // what does rule prescribe?
-                if( p_secAddr->type == secAddrTypeDeny ) {
-                    // blocked address - skip request
-                    logVerbose( THIS_MODULE, msgSecurityBlock, ip_addr( client.sin_addr.s_addr, ip_text ), ntohs( client.sin_port ), p_secAddr->rule );
-                    close( eibd_con );
-                    continue;
-                } else {
-                    logDebug( THIS_MODULE, "Request from %s:%d allowed due to rule %d", ip_addr( client.sin_addr.s_addr, ip_text ), ntohs( client.sin_port ), p_secAddr->rule );
-                }
-            }
-        } else {
-            p_secAddr = NULL;
+            close( eibd_con );
+            continue;
+        } else if( rule >= 0 ) {
+            logDebug( THIS_MODULE, "Request from %s:%d allowed due to rule %d", ip_addr( client.sin_addr.s_addr, ip_text ), ntohs( client.sin_port ), rule );
         }
         
         // start handler thread
-        secType = (p_secAddr != NULL) ? p_secAddr->type : config.defaultAuthEIBD;
         if( secType > config.maxAuthEIBD ) {
             secType = config.maxAuthEIBD;
         }
@@ -1090,7 +1115,7 @@ void *EIBDListener( void *arg )
         threadargs->sock = eibd_con;
         threadargs->auth = secType;
         memcpy( &threadargs->client, &client, sizeof( struct sockaddr_in ));
-        threadargs->rule = (p_secAddr != NULL) ? p_secAddr->rule : -1;
+        threadargs->rule = rule;
         if( pth_spawn( thread_attr, EIBDHandler, (void *)threadargs ) == NULL ) {
             logError( THIS_MODULE, msgInitThread );
             close( eibd_con );

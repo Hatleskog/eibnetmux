@@ -31,8 +31,9 @@ The following sections are available:
 .B [clients]
 .PD
 Define which clients may use the EIBnet/IP server (\fB\-s\fR), the EIBD server (\fB\-e\fR)
-and the eibnetmux TCP socket server (\fB\-t\fR), respectively.
-The UNIX socket server is not checked.
+and the eibnetmux socket servers (\fB\-t\fR and \fB\-u\fR), respectively.
+A UNIX socket client has no IP address; it is checked against \fB[clients]\fR as if it came from 127.0.0.1.
+The permissions of the socket file still apply as well.
 This can be used to limit, for example, ETS access to specific workstations and or subnets.
 
 Lines in these sections have the following format (spaces are ignored, '#' starts a comment):
@@ -55,7 +56,7 @@ read
 group reads (and responses) only
 .TP
 deny
-the client's frames are dropped (EIBnet/IP) or its connection is closed (TCP)
+the client's requests are dropped without an answer (EIBnet/IP) or its connection is closed (EIBD, TCP, UNIX)
 .RE
 
 In \fB[clients]\fR only \fIallow\fR and \fIdeny\fR are accepted.
@@ -68,14 +69,13 @@ limits every client of that server to at most this right.
 The source address of any incoming request is first bitwise 'and' to the \fImask\fR, then compared to the \fIaddress\fR.
 The first matching rule is used; the order of the definitions is important.
 
-If no rule matches: in \fB[eibnetip]\fR and \fB[eibd]\fR (once the section has a rule) the client can still connect
-and receives bus traffic, but every frame it sends is refused; in \fB[clients]\fR it has full access.
-Without rules, everyone has full access. To refuse everybody else, end a section with
-.RS 7
-deny: 0.0.0.0 / 0.0.0.0
-.RE
+Once a section has at least one rule, a client that matches no rule is denied, the same as a
+\fIdeny\fR rule: in \fB[eibnetip]\fR its requests are dropped without an answer, so it cannot open a
+connection and receives no bus traffic; in \fB[eibd]\fR and \fB[clients]\fR its connection is closed.
+A section that is empty or missing does not restrict anything: every client has full access
+(still limited by \fImaxauth\fR).
 
-An invalid line makes the whole file invalid: at startup eibnetmux exits, on a reload (\fISIGUSR1\fR)
+An invalid line makes the whole file invalid: at startup eibnetmux exits, on a reload
 the current rules are kept.
 .RE
 
@@ -84,6 +84,25 @@ the current rules are kept.
 Client authentication (users, authorisation levels and the Diffie-Hellman-Merkle parameters for
 encrypted passwords) was removed in 2.0.4 together with PolarSSL. These sections are ignored with a
 warning for each line.
+
+.SH RELOAD
+\fISIGHUP\fR and \fISIGUSR1\fR (e.g. \fBsystemctl reload eibnetmux\fR) read the file again.
+The new file replaces the old rules completely, including \fImaxauth\fR (a line that was removed
+falls back to \fIallow\fR) and the default: a section that changed from rules to empty becomes open, and
+an empty section that now has rules denies unmatched clients.
+New requests are checked against the new rules at once. Existing connections are checked again:
+.RS 7
+.PD 0
+.TP
+EIBnet/IP
+a tunnel whose client is now denied gets a DISCONNECT_REQUEST and is closed; the rights of the other
+clients change at once, because every frame is checked.
+.TP
+EIBD, TCP, UNIX
+a connection whose client is now denied is closed; the others stay open. An EIBD client keeps
+the rights it had when it connected until it reconnects.
+.PD
+.RE
 
 .SH AUTHOR
 This manual page was written by Urs Zurbuchen <going_nuts@users.sourceforge.net>.

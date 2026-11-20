@@ -637,6 +637,32 @@ static char *readLine( char *buf, int maxlen, FILE *fp )
 /*
  * read security file
  */
+/*
+ * securityCheck (2.0.12)
+ *
+ * access type for a client address (network order) in one security section:
+ * the first matching rule decides; once the section has rules, an address that matches none is denied;
+ * a section without rules (missing or empty) allows everyone
+ * *rule is set to the number of the matching rule, or -1
+ */
+eSecAddrType securityCheck( sSecurityAddr *rules, uint32_t ip, int *rule )
+{
+    sSecurityAddr   *p_secAddr;
+    
+    *rule = -1;
+    if( rules == NULL ) {
+        return( secAddrTypeAllow );
+    }
+    for( p_secAddr = rules; p_secAddr != NULL; p_secAddr = p_secAddr->next ) {
+        if( (ip & p_secAddr->mask) == p_secAddr->address ) {
+            *rule = (int)p_secAddr->rule;
+            return( p_secAddr->type );
+        }
+    }
+    return( secAddrTypeDeny );
+}
+
+
 sSecurityConfig *configReadSecurity( void )
 {
     FILE            *fp;
@@ -675,8 +701,8 @@ sSecurityConfig *configReadSecurity( void )
     secConf->secEIBD            = NULL;
     secConf->secUsers           = NULL;
     secConf->secAuthorisations  = NULL;
-    secConf->maxAuthEIBnet      = config.maxAuthEIBnet;
-    secConf->maxAuthEIBD        = config.maxAuthEIBD;
+    secConf->maxAuthEIBnet      = secAddrTypeAllow;     // 2.0.12: the file decides (a reload without maxauth resets it)
+    secConf->maxAuthEIBD        = secAddrTypeAllow;
     secConf->defaultAuthEIBnet  = secAddrTypeAllow;
     secConf->defaultAuthEIBD    = secAddrTypeAllow;
     secConf->defaultAuthClient  = secAddrTypeAllow;
