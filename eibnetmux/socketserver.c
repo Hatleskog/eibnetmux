@@ -285,6 +285,31 @@ static void terminateConnection( int socketid )
 
 
 /*
+ * socketPeerIp (2.0.12)
+ *
+ * IPv4 address (network order) of a socket client for the [clients] rules; a unix socket client counts as 127.0.0.1
+ */
+static int socketPeerIp( int sock, uint32_t *ip )
+{
+    struct sockaddr_storage peer;
+    socklen_t               peerlen;
+    
+    peerlen = sizeof( peer );
+    if( getpeername( sock, (struct sockaddr *)&peer, &peerlen ) != 0 ) {
+        return( -1 );
+    }
+    if( peer.ss_family == AF_INET ) {
+        *ip = ((struct sockaddr_in *)&peer)->sin_addr.s_addr;
+    } else if( peer.ss_family == AF_UNIX ) {
+        *ip = htonl( INADDR_LOOPBACK );
+    } else {
+        return( -1 );
+    }
+    return( 0 );
+}
+
+
+/*
  * SocketSecurityReload (2.0.12)
  *
  * called by the main thread after new security rules were installed (SIGHUP/SIGUSR1):
@@ -293,8 +318,6 @@ static void terminateConnection( int socketid )
  */
 void SocketSecurityReload( void )
 {
-    struct sockaddr_storage peer;
-    socklen_t               peerlen;
     uint32_t                ip;
     int                     loop;
     int                     rule;
@@ -307,15 +330,7 @@ void SocketSecurityReload( void )
         if( socketcon[loop].socket == 0 ) {
             continue;
         }
-        peerlen = sizeof( peer );
-        if( getpeername( socketcon[loop].socket, (struct sockaddr *)&peer, &peerlen ) != 0 ) {
-            continue;
-        }
-        if( peer.ss_family == AF_INET ) {
-            ip = ((struct sockaddr_in *)&peer)->sin_addr.s_addr;
-        } else if( peer.ss_family == AF_UNIX ) {
-            ip = htonl( INADDR_LOOPBACK );
-        } else {
+        if( socketPeerIp( socketcon[loop].socket, &ip ) != 0 ) {
             continue;
         }
         if( securityCheck( config.secClients, ip, &rule ) == secAddrTypeDeny ) {
@@ -352,9 +367,25 @@ int socketGetUsedIds( void *system, uint32_t **array, int entries )
  * checkAuthorisation
  * 
  * checks if user is authorised for requested function
+ * 2.0.12: once [clients] has rules, the management commands need a matching 'admin' rule
+ * (checked at every command, so a reload applies at once); without rules they stay open
  */
 static int checkAuthorisation( int socketid, int requestedAuthorisation )
 {
+    uint32_t    ip;
+    int         rule;
+    char        ip_text[BUFSIZE_IPADDR];
+    
+    if( (requestedAuthorisation & (authMgmtClient | authMgmtStatus | authMgmtLog | authMgmtBlock | authMgmtConnection)) &&
+        config.secClients != NULL ) {
+        if( socketid >= config.socketclients || socketPeerIp( socketcon[socketid].socket, &ip ) != 0 ) {
+            return( 0 );
+        }
+        if( securityCheck( config.secClients, ip, &rule ) != secAddrTypeAdmin ) {
+            logVerbose( THIS_MODULE, msgSecurityMgmtRefused, socketcon[socketid].connectionid, ip_addr( ip, ip_text ));
+            return( 0 );
+        }
+    }
     if( socketid < config.socketclients && socketcon[socketid].user != NULL ) {
         // check authorisation for logged in user
         return( socketcon[socketid].user->authorisation & requestedAuthorisation );
@@ -1898,7 +1929,7 @@ void *SocketUnix( void *arg )
             logError( THIS_MODULE, msgUnixConnection, strerror( errno ));
             continue;
         }
-        logVerbose( THIS_MODULE, msgSocketConnection, client.sun_path, 0 );
+        logVerbose( THIS_MODULE, msgSocketConnectionUnix );
         
         /*
          * security check (2.0.12): a unix socket client has no IP address; the [clients] rules are applied
@@ -1906,9 +1937,9 @@ void *SocketUnix( void *arg )
          */
         if( securityCheck( config.secClients, htonl( INADDR_LOOPBACK ), &rule ) == secAddrTypeDeny ) {
             if( rule >= 0 ) {
-                logVerbose( THIS_MODULE, msgSecurityBlock, "unix socket (as 127.0.0.1)", 0, rule );
+                logVerbose( THIS_MODULE, msgSecurityBlockUnix, rule );
             } else {
-                logVerbose( THIS_MODULE, msgSecurityNoRule, "unix socket (as 127.0.0.1)", 0 );
+                logVerbose( THIS_MODULE, msgSecurityNoRuleUnix );
             }
             close( sock_con );
             continue;

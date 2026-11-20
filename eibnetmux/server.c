@@ -129,8 +129,9 @@ static void serverShutdown( void )
  *
  * called by the main thread after new security rules were installed (SIGHUP/SIGUSR1):
  * tunnelling and device management connections whose client (UDP source of its CONNECT_REQUEST) the new
- * [eibnetip] rules deny get a DISCONNECT_REQUEST and are closed; the rights of the others follow the new
- * rules from their next frame on (they are checked for every datagram)
+ * [eibnetip] rules (with maxauth) deny, and device management connections that no longer have 'allow',
+ * get a DISCONNECT_REQUEST and are closed; the rights of the others follow the new rules from their next
+ * frame on (they are checked for every datagram)
  */
 void EIBnetServerSecurityReload( void )
 {
@@ -148,10 +149,16 @@ void EIBnetServerSecurityReload( void )
             continue;
         }
         secType = securityCheck( config.secEIBnetip, eibcon[loop].connectSrcIp, &rule );
-        if( secType != secAddrTypeDeny ) {
+        if( secType > config.maxAuthEIBnet ) {
+            secType = config.maxAuthEIBnet;
+        }
+        if( secType == secAddrTypeDeny ) {
+            logInfo( THIS_MODULE, msgSecurityClosed, eibcon[loop].connectionid, ip_addr( eibcon[loop].connectSrcIp, ip_text ));
+        } else if( eibcon[loop].connectiontype == DEVICE_MGMT_CONNECTION && secType != secAddrTypeAllow ) {
+            logInfo( THIS_MODULE, msgSecurityDevMgmtClosed, eibcon[loop].connectionid, ip_addr( eibcon[loop].connectSrcIp, ip_text ));
+        } else {
             continue;
         }
-        logInfo( THIS_MODULE, msgSecurityClosed, eibcon[loop].connectionid, ip_addr( eibcon[loop].connectSrcIp, ip_text ));
         memset( &disconn, 0, sizeof( disconn ));
         disconn.channelid = eibcon[loop].channelid;
         disconn.status = E_NO_ERROR;
@@ -518,6 +525,7 @@ void *EIBnetServer( void *arg )
     char                    *dump;
     char                    ip_text[BUFSIZE_IPADDR];
     eSecAddrType            secType;
+    eSecAddrType            rawType;
     int                     rule;
     
     logInfo( THIS_MODULE, msgStartupEIBnetServer );
@@ -651,10 +659,13 @@ void *EIBnetServer( void *arg )
          * security check (2.0.12: once [eibnetip] has rules, an address that matches none is dropped like 'deny',
          * so it cannot open a channel and gets no bus traffic)
          */
-        secType = securityCheck( config.secEIBnetip, client.sin_addr.s_addr, &rule );
+        rawType = securityCheck( config.secEIBnetip, client.sin_addr.s_addr, &rule );
+        secType = (rawType > config.maxAuthEIBnet) ? config.maxAuthEIBnet : rawType;     // maxauth deny: refused like deny
         if( secType == secAddrTypeDeny ) {
             // blocked address - skip request
-            if( rule >= 0 ) {
+            if( rawType != secAddrTypeDeny ) {
+                logVerbose( THIS_MODULE, msgSecurityMaxAuth, ip_addr( client.sin_addr.s_addr, ip_text ), ntohs( client.sin_port ));
+            } else if( rule >= 0 ) {
                 logVerbose( THIS_MODULE, msgSecurityBlock, ip_addr( client.sin_addr.s_addr, ip_text ), ntohs( client.sin_port ), rule );
             } else {
                 logVerbose( THIS_MODULE, msgSecurityNoRule, ip_addr( client.sin_addr.s_addr, ip_text ), ntohs( client.sin_port ));

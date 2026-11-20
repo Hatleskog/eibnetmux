@@ -47,7 +47,12 @@ the single \fIaddress\fR. \fItype\fR can be:
 .PD 0
 .TP
 allow
-unrestricted access, including frames to individual (physical) addresses, e.g. device programming with ETS
+unrestricted access, including frames to individual (physical) addresses, e.g. device programming with ETS,
+and KNXnet/IP device management connections; in \fB[clients]\fR: normal use, but not the management commands
+.TP
+admin
+\fB[clients]\fR only: like \fIallow\fR, plus the management commands of the socket protocol (status, get and
+set the log level, get and set the access block level, close connections, client connection state)
 .TP
 write
 group reads and writes; frames to individual addresses are refused
@@ -59,12 +64,22 @@ deny
 the client's requests are dropped without an answer (EIBnet/IP) or its connection is closed (EIBD, TCP, UNIX)
 .RE
 
-In \fB[clients]\fR only \fIallow\fR and \fIdeny\fR are accepted.
+In \fB[clients]\fR only \fIallow\fR, \fIadmin\fR and \fIdeny\fR are accepted; \fIadmin\fR is not accepted in the
+other sections.
 In \fB[eibnetip]\fR and \fB[eibd]\fR, the line
 .RS 7
 maxauth: all | allow | write | read | deny
 .RE
-limits every client of that server to at most this right.
+limits every client of that server to at most this right; with \fImaxauth: deny\fR every client of that
+server is refused like a \fIdeny\fR rule.
+
+Management commands: once \fB[clients]\fR has a rule, only clients that match an \fIadmin\fR rule may use them;
+the others get the error E_UNAUTHORISED (the C client library returns ENMX_E_UNAUTHORISED). They are checked at
+every command. Without \fB[clients]\fR rules (or without a security file) every client may use them.
+
+KNXnet/IP device management connections (the ETS interface test, property reads and writes on eibnetmux
+itself) need \fIallow\fR: a client with \fIwrite\fR or \fIread\fR gets CONNECT_RESPONSE status 0x22
+(E_CONNECTION_TYPE), and a denied client no answer.
 
 The source address of any incoming request is first bitwise 'and' to the \fImask\fR, then compared to the \fIaddress\fR.
 The first matching rule is used; the order of the definitions is important.
@@ -95,12 +110,17 @@ New requests are checked against the new rules at once. Existing connections are
 .PD 0
 .TP
 EIBnet/IP
-a tunnel whose client is now denied gets a DISCONNECT_REQUEST and is closed; the rights of the other
+a tunnel whose client is now denied (also by \fImaxauth: deny\fR), and a device management connection
+whose client no longer has \fIallow\fR, gets a DISCONNECT_REQUEST and is closed; the rights of the other
 clients change at once, because every frame is checked.
 .TP
-EIBD, TCP, UNIX
-a connection whose client is now denied is closed; the others stay open. An EIBD client keeps
-the rights it had when it connected until it reconnects.
+EIBD
+a connection whose client is now denied is closed; the others get their new right at once
+(for example \fIwrite\fR to \fIread\fR).
+.TP
+TCP, UNIX
+a connection whose client is now denied is closed; the others stay open. The management commands
+follow the new \fIadmin\fR rules from the next command on.
 .PD
 .RE
 

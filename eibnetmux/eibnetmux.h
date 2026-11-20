@@ -93,6 +93,7 @@ typedef enum _eSecAddrType {
     secAddrTypeRead,
     secAddrTypeWrite,
     secAddrTypeAllow,
+    secAddrTypeAdmin,       // 2.0.12, [clients] only: allow plus the management commands
 } eSecAddrType;
 
 typedef enum _eAuthFunctions {

@@ -207,6 +207,7 @@ static void handleDeviceManagement( void *system, uint8_t *rcvdata, uint16_t rcv
     EIBNETIP_HEADER                   *req_head;
     EIBNETIP_CONNECTION               *conn;
     uint8_t                           connid;
+    char                              ip_text[BUFSIZE_IPADDR];
 
     req_head = (EIBNETIP_HEADER *) rcvdata;
     conn_head = (EIBNETIP_COMMON_CONNECTION_HEADER *) &rcvdata[sizeof( EIBNETIP_HEADER )];
@@ -227,6 +228,11 @@ static void handleDeviceManagement( void *system, uint8_t *rcvdata, uint16_t rcv
 
     // server side (ETS/Calimero device management connection): own handling, see mgmtServerRequest()
     if( system == EIBNETIP_SERVER ) {
+        if( secType != secAddrTypeAllow ) {
+            // 2.0.12: device management needs 'allow' (rights can drop while connected, e.g. maxauth set at runtime)
+            logVerbose( system, msgSecurityDevMgmt, ip_addr( eibnetSrcIp, ip_text ), securityTypeName( secType ));
+            return;
+        }
         if( conn->channelid != 0 && !fromChannelOwner( system, conn, "Device management frame" )) {
             return;             // not from the client that owns this channel: discard (2.0.8)
         }
@@ -352,6 +358,7 @@ static int handleTunneling( void *system, uint8_t *rcvdata, uint16_t rcvdatalen,
             if( ret_head.status == E_NO_ERROR ) {
                 switch( secType ) {
                 	case secAddrTypeAllow:
+                	case secAddrTypeAdmin:          // [clients] only, never here
                 	    // all requests allowed
                 		break;
                     case secAddrTypeDeny:
@@ -929,6 +936,12 @@ static void handleConnectRequest( void *system, uint8_t *rcvdata, uint16_t rcvda
                 response->crd.protocolindependentdata = 0;
                 response->crd.protocoldependentdata   = 0;
                 error = E_NO_ERROR;
+                if( secType != secAddrTypeAllow ) {
+                    // 2.0.12: device management (ETS-style access to the interface itself) needs 'allow';
+                    // E_CONNECTION_TYPE: this connection type is not available to this client
+                    logVerbose( system, msgSecurityDevMgmt, ip_addr( eibnetSrcIp, ip_text ), securityTypeName( secType ));
+                    error = E_CONNECTION_TYPE;
+                }
                 break;
             case TUNNEL_CONNECTION:
                 if( cri->structlength == 0x04 ) {

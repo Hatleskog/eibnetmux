@@ -146,6 +146,14 @@ typedef enum _eLogMsgId {
     msgSecurityNoRule,
     msgSecurityClosed,
     msgConfigNoSecurityFile,
+    msgSecurityBlockUnix,
+    msgSecurityNoRuleUnix,
+    msgSecurityMaxAuth,
+    msgSecurityRights,
+    msgSecurityDevMgmt,
+    msgSecurityDevMgmtClosed,
+    msgSocketConnectionUnix,
+    msgSecurityMgmtRefused,
 } eLogMsgId;
 
 

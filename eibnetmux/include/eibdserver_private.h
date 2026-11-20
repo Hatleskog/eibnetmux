@@ -112,6 +112,8 @@ typedef struct _EIBD_INFO {
     uint32_t        statsPacketsReceived;           // number of packets received on this connection
     uint32_t        statsPacketsSent;               // number of packets sent to this connection
     auth_t          authorisation;                  // current user's function mask for authorisation
+                                                    // 2.0.12: the client's [eibd] right (eSecAddrType), updated on reload
+    int             secRule;                        // 2.0.12: number of the [eibd] rule that gave it, or -1
     struct _EIBD_INFO     *next;                  // pointer to next socket in list
 } EIBD_INFO;
 

@@ -41,6 +41,7 @@ extern void     configRelease( void );
 extern sSecurityConfig *configReadSecurity( void );
 extern void     configSecurityReleaseMemory( sSecurityConfig *secConf );
 extern eSecAddrType securityCheck( sSecurityAddr *rules, uint32_t ip, int *rule );
+extern const char *securityTypeName( eSecAddrType type );
 extern void     Usage( FILE *fp, char *progname );
 
 // network.c

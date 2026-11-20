@@ -645,6 +645,14 @@ static char *readLine( char *buf, int maxlen, FILE *fp )
  * a section without rules (missing or empty) allows everyone
  * *rule is set to the number of the matching rule, or -1
  */
+const char *securityTypeName( eSecAddrType type )
+{
+    static const char   *names[] = { "deny", "read", "write", "allow", "admin" };
+    
+    return( ((unsigned int)type < sizeof( names ) / sizeof( names[0] )) ? names[type] : "?" );
+}
+
+
 eSecAddrType securityCheck( sSecurityAddr *rules, uint32_t ip, int *rule )
 {
     sSecurityAddr   *p_secAddr;
@@ -887,13 +895,14 @@ sSecurityConfig *configReadSecurity( void )
                     //      type: address [ / subnet-mask ]
                     // supported types:
                     //      allow
+                    //      admin (2.0.12: allow plus the management commands)
                     //      deny
                     dst = src;
                     fld_type = strsep( &dst, ":" );
                     fld_address = strsep( &dst, "/" ); 
                     fld_mask = dst;
                     if( fld_type == NULL || fld_address == NULL ) {
-                        logError( THIS_MODULE, msgConfigSyntax, line_nr, "Format should be 'allow | deny: address [/ subnet-mask]'" );
+                        logError( THIS_MODULE, msgConfigSyntax, line_nr, "Format should be 'allow | admin | deny: address [/ subnet-mask]'" );
                         error = 1;
                         logDebug( THIS_MODULE, "(%s) | (%s)", fld_type, fld_address );
                     } else {
@@ -1197,6 +1206,8 @@ static sSecurityAddr *configParseAddress( int section, char *txt_type, char *txt
     if( section == SECTION_CLIENTS ) {
         if( strcasecmp( txt_type, "allow" ) == 0 ) {
             type = secAddrTypeAllow;
+        } else if( strcasecmp( txt_type, "admin" ) == 0 ) {
+            type = secAddrTypeAdmin;
         } else if( strcasecmp( txt_type, "deny" ) == 0 ) {
             type = secAddrTypeDeny;
         } else {

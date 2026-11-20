@@ -196,6 +196,14 @@ static char *messages[] = {
     /* msgSecurityNoRule    */      "Blocked request from %s:%d (no matching rule)",
     /* msgSecurityClosed    */      "Connection %d from %s closed: not allowed by the reloaded security rules",
     /* msgConfigNoSecurityFile */   "Reload requested, but no security file was given (-S) - nothing to reload",
+    /* msgSecurityBlockUnix */      "Blocked request from the unix socket (as 127.0.0.1, rule %d)",
+    /* msgSecurityNoRuleUnix */     "Blocked request from the unix socket (as 127.0.0.1, no matching rule)",
+    /* msgSecurityMaxAuth   */      "Blocked request from %s:%d (maxauth deny)",
+    /* msgSecurityRights    */      "Connection %d from %s: rights changed from %s to %s by the reloaded security rules",
+    /* msgSecurityDevMgmt   */      "Device management request from %s refused: needs 'allow', has '%s'",
+    /* msgSecurityDevMgmtClosed */  "Device management connection %d from %s closed: the reloaded security rules do not give it 'allow'",
+    /* msgSocketConnectionUnix */   "Connection request on the unix socket",
+    /* msgSecurityMgmtRefused */    "Connection %d from %s: management command refused (needs 'admin' in [clients])",
 };
 
 
