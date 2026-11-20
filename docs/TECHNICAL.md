@@ -18,7 +18,7 @@ Item numbers are referenced in CHANGES.md.
    * `pth_abort` sets a flag and wakes the target thread with a private real-time signal through `ppoll()`, or
      with a condition broadcast. The target thread then exits through `pthread_exit()`. `pthread_cancel` is not
      used.
-   * Signals: SIGINT, SIGTERM, SIGUSR1 and SIGUSR2 are blocked in every thread. The main thread is the dedicated
+   * Signals: SIGINT, SIGTERM, SIGHUP (since 2.0.12), SIGUSR1 and SIGUSR2 are blocked in every thread. The main thread is the dedicated
      signal thread and receives them with `sigwait()`.
 2. **`terminateConnection()` / `eibdTerminateConnection()`** are declared `noreturn`. An out-of-range id no
    longer falls through to code that uses it. Both end through `pth_exit` → `pthread_exit()`.
@@ -209,15 +209,31 @@ Item numbers are referenced in CHANGES.md.
       their arguments swapped (`%d` for the text and `%s` for the line number), and a rule without a mask passed
       NULL to `inet_pton()`. Each of these crashed eibnetmux (SIGSEGV), also for a CIDR mask such as `/24` and for
       `maxauth: allow`. Now a rule without a mask matches the single address; an invalid line is logged and makes
-      the whole file invalid (start-up fails, a `SIGUSR1` reload keeps the current rules; before, some errors
+      the whole file invalid (start-up fails, a reload keeps the current rules; before, some errors
       returned without closing the file); `maxauth` also accepts `allow` (as well as `all`); lines in
       `[users]`, `[authorisations]` and `[dhm]` get `Section [...] is not supported (client authentication was
       removed in 2.0.4) - line N ignored`.
-    * Unchanged, but now documented (README, `eibnetmux_security(5)`): an address that matches no rule in
-      `[eibnetip]` can connect and receives the bus traffic, but its tunnelling requests are refused with
-      E_NOT_AUTHORIZED (`defaultAuthEIBnet` is deny once the section has a rule); in `[eibd]` it is accepted with
-      deny rights; in `[clients]` it is accepted (`defaultAuthClient` is never checked). The Unix socket is not
-      checked. `SIGHUP` is not handled and terminates eibnetmux; `SIGUSR1` reloads the security file.
+    * Default deny: up to 2.0.11 an address that matched no rule in `[eibnetip]` could connect and received
+      the bus traffic; only its tunnelling requests were refused with E_NOT_AUTHORIZED (`defaultAuthEIBnet`
+      was deny once the section had a rule, but only the frame checks used it). In `[eibd]` it was accepted
+      with deny rights, and in `[clients]` it was accepted (`defaultAuthClient` was never checked). Now all
+      servers use `securityCheck(rules, ip, &rule)` (`config.c`): no rules - allow; first matching rule - its
+      type; rules but no match - deny. KNXnet/IP drops a denied datagram before it is parsed (no
+      CONNECT_RESPONSE, so no channel and no bus traffic) and logs `Blocked request from ip:port (no matching
+      rule)` or `(rule N)`; eibd and TCP close the connection after `accept()`.
+    * The Unix socket server checks `[clients]` with 127.0.0.1 as the peer address (a Unix peer has no IP;
+      127.0.0.1 is what a local TCP client would have). The file permissions of the socket still apply.
+    * Signals: up to 2.0.11 `SIGUSR1` reloaded the security file and nothing else; `SIGHUP` was not handled
+      and terminated eibnetmux (status 129). There is no log reopen. Now `SIGHUP` is in the blocked set and the
+      `sigwait()` set (and in `pthcompat.c`'s managed signals; without that the pthreads build still terminated on it)
+      and does the same as `SIGUSR1`. Without `-S` a reload is logged and ignored (before, `fopen(NULL)`).
+    * Reload: `configReadSecurity()` now starts from `maxauth` = allow instead of the current value, so the
+      file is the only source (a removed `maxauth` line, or a level set with the management command, is reset).
+      After the new set is installed, `EIBnetServerSecurityReload()` checks every tunnelling connection's
+      source address and sends a DISCONNECT_REQUEST to the control endpoint of each denied one, then frees the
+      channel; `EIBDSecurityReload()` and `SocketSecurityReload()` call `shutdown()` on each denied socket
+      (`getpeername()`; Unix = 127.0.0.1), and the connection's own thread cleans up. eibd rights are fixed
+      when the client connects; KNXnet/IP rights are checked per frame and follow the new rules at once.
 
 ## openHAB KNX binding pointing to eibnetmux
 openHAB on the same host (`things/knx.things`). Only the bridge changes; the KNX device things and items stay the same:
@@ -300,9 +316,12 @@ Limits of eibnetmux's EIBnet/IP server. These are inherited from 2.0.3:
 * 2.0.12: `test/options_check.sh <eibnetmux>` checks the command line with `-Q` (log level names, numbers and
   errors, `-h`, `-V`, `-A`); `test/security_check.sh <eibnetmux> [dir]` runs `sec_check.py` (KNXnet/IP clients
   from several loopback source addresses: CONNECT, group write, group read, T_Connect, which frames reach the
-  fake gateway, who receives a group write) and `tcp_check.py` against a security file, then reloads it with
-  `SIGUSR1`, once with a valid and once with an invalid change; `test/address_check.sh <eibnetmux> [-A ip]`
-  shows the address in the HPAIs; `test/sighup_check.sh <eibnetmux>` shows what `SIGHUP` does.
+  fake gateway, who receives a group write) and `tcp_check.py` (TCP and Unix socket) against a security file,
+  then `sec_live.py` keeps KNXnet/IP, TCP, eibd and Unix connections open across a `SIGHUP` reload, followed
+  by a `SIGUSR1` reload to empty sections, back to rules, an invalid file, and a reload without `-S`; the
+  output is compared with the expected lines (`RESULT: PASS` / `FAIL`, exit status 1 on failure).
+  `test/address_check.sh <eibnetmux> [-A ip]` shows the address in the HPAIs; `test/sighup_check.sh
+  <eibnetmux> [dir]` checks that `SIGHUP` reloads and eibnetmux keeps running.
 * `test/stress_test.sh <bindir> [seconds] [workers]` (bindir with eibnetmux, eibread and eibcommand) runs parallel eibread/eibcommand workers and two bus
   monitors. It also kills monitor clients with `kill -9` to exercise the disconnect paths. It reports failures,
   the thread count, sanitizer output and whether shutdown was clean.

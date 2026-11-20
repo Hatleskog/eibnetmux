@@ -18,12 +18,25 @@ is in `Changelog`.
   names, a SIGNALS section; `eibnetmux_security(5)` rewritten.
 - Security file (`-S`, item 15): a rule with a missing or invalid mask (including CIDR such as `/24`), address or
   type, and `maxauth: allow`, crashed eibnetmux. Now a rule without a mask matches the single address, an invalid
-  line makes the whole file invalid (start-up fails; a `SIGUSR1` reload keeps the current rules), `maxauth` accepts
+  line makes the whole file invalid (start-up fails; a reload keeps the current rules), `maxauth` accepts
   `allow`, and lines in the removed `[users]`, `[authorisations]` and `[dhm]` sections get a clear warning.
+- Security file default deny (item 15): once a section has a rule, a client that matches no rule is treated like
+  `deny`. In `[eibnetip]` its requests are dropped (no CONNECT_RESPONSE, no tunnel, no bus traffic; before, it
+  could connect and receive all bus traffic and only its frames were refused); in `[eibd]` and `[clients]` its
+  connection is closed (before, `[clients]` gave it full access and `[eibd]` accepted it). A missing or empty
+  section stays open. The "end every section with `deny: 0.0.0.0 / 0.0.0.0`" workaround is no longer needed.
+- The Unix socket server (`-u`) is checked against `[clients]` as if the client were 127.0.0.1 (before, it was
+  not checked).
+- `SIGHUP` reloads the security file, like `SIGUSR1` (which still works); before, `SIGHUP` terminated eibnetmux.
+  `contrib/eibnetmux.service` has `ExecReload=/bin/kill -HUP $MAINPID`, so `systemctl reload eibnetmux` works.
+- A reload replaces the rules completely: `maxauth` is reset when the line is removed (before, the old value was
+  kept), and the default follows the new file (empty section open, section with rules denies unmatched clients).
+  Existing connections that the new rules deny are closed (KNXnet/IP: DISCONNECT_REQUEST to the client; eibd,
+  TCP, Unix: the connection is closed). A reload without `-S` is logged and ignored (before, it read a NULL path).
 - `contrib/eibnetmux.service` uses `--log_level=warning`. **Upgrade note:** versions before 2.0.12 read a level
   name as 0 and log nothing, so keep `--log_level=60` until the new binary is installed.
-- New tests: `test/options_check.sh`, `test/security_check.sh` (with `sec_check.py` and `tcp_check.py`),
-  `test/address_check.sh`, `test/sighup_check.sh`.
+- New tests: `test/options_check.sh`, `test/security_check.sh` (with `sec_check.py`, `tcp_check.py` and
+  `sec_live.py`; prints `RESULT: PASS` or `FAIL`), `test/address_check.sh`, `test/sighup_check.sh`.
 
 ## 2.0.11
 - Strict KNXnet/IP handling is now the only behaviour. The option `-X` / `--strict_eibnet`, the

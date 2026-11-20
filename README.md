@@ -43,7 +43,9 @@ details.
 - **2.0.11:** strict KNXnet/IP tunnelling handling is always on. The option `-X` / `--strict_eibnet` was removed.
 - **2.0.12:** named log levels (`--log_level=warning`; numbers still work), `-h` / `--help`, a working `-A`,
   corrected help text and man pages, and a security file parser that no longer crashes on a missing or invalid
-  mask, address or type.
+  mask, address or type. Security file: clients that match no rule are denied once a section has rules, the Unix
+  socket is checked (as 127.0.0.1), and `SIGHUP` / `systemctl reload` re-reads the file and closes existing
+  connections that the new rules deny.
 
 ## Building
 
@@ -177,14 +179,17 @@ When upgrading from 2.0.4–2.0.10: remove `-X` / `--strict_eibnet` from the uni
 it as an unknown option and exit. The unit uses `--log_level=warning`, which needs 2.0.12 or later; with an older
 binary use `--log_level=60` (an older version reads the name as 0 and logs nothing).
 
-To use a security file, add `--security=/etc/eibnetmux/security.conf` to `ExecStart`. Reload it with
-`sudo systemctl kill -s USR1 eibnetmux`.
+To use a security file, add `--security=/etc/eibnetmux/security.conf` to `ExecStart`. After editing the file,
+reload it with `sudo systemctl reload eibnetmux` (the unit's `ExecReload` sends `SIGHUP`).
 
 ### Security file
 
 `-S` / `--security=file` restricts which client addresses may use eibnetmux. **Without it, anyone who can reach
 a listening server has full access**, including programming KNX devices through UDP 3671 and the management
 commands of the TCP/Unix protocol. Bind the servers to specific addresses as well where possible.
+
+**Once a section has at least one rule, a client that matches no rule is denied.** A section that is missing or
+empty does not restrict anything.
 
 ```
 # /etc/eibnetmux/security.conf - example
@@ -194,15 +199,13 @@ commands of the TCP/Unix protocol. Bind the servers to specific addresses as wel
 allow: 192.168.1.20 / 255.255.255.255      # ETS: everything, including programming devices
 read:  192.168.1.30 / 255.255.255.255      # may read group addresses, not write them
 write: 192.168.1.0  / 255.255.255.0        # rest of the LAN: group read and write, no device access
-deny:  0.0.0.0 / 0.0.0.0                   # everyone else: dropped
+                                           # everyone else matches no rule: dropped
 
-[clients]                           # eibnetmux TCP protocol (-t): allow or deny only
-allow: 127.0.0.1 / 255.255.255.255
-deny:  0.0.0.0 / 0.0.0.0
+[clients]                           # eibnetmux TCP (-t) and Unix socket (-u, checked as 127.0.0.1): allow or deny only
+allow: 127.0.0.1 / 255.255.255.255         # everyone else: connection closed
 
 [eibd]                              # eibd-compatible server (-e)
-allow: 127.0.0.1 / 255.255.255.255
-deny:  0.0.0.0 / 0.0.0.0
+allow: 127.0.0.1 / 255.255.255.255         # everyone else: connection closed
 ```
 
 ```bash
@@ -215,45 +218,60 @@ a dotted mask (`255.255.255.0`); CIDR notation (`/24`) is not accepted. Without 
 address. Rules are checked in order and **the first matching rule wins**, so put specific addresses before
 networks.
 
-| Type | `[eibnetip]` (KNXnet/IP) and `[eibd]` | `[clients]` (TCP) |
+| Type | `[eibnetip]` (KNXnet/IP) and `[eibd]` | `[clients]` (TCP and Unix socket) |
 |---|---|---|
 | `allow` | everything, including point-to-point frames to devices (ETS programming) | accepted, full access |
 | `write` | group read and group write; frames to individual addresses are refused | – |
 | `read` | group reads (and read responses); group writes and individual frames are refused | – |
 | `deny` | KNXnet/IP: the request is dropped (no CONNECT_RESPONSE); eibd: the connection is closed | the connection is closed |
+| no matching rule (section has rules) | same as `deny` | same as `deny` |
+| section missing or empty | everyone has full access (still capped by `maxauth`) | everyone is accepted |
 
 `maxauth: allow|write|read|deny` (`all` is the same as `allow`) in `[eibnetip]` or `[eibd]` caps every client of
 that server; `maxauth: write` stops even `allow` clients from programming devices.
 
 A KNXnet/IP client that is refused a frame gets the TUNNELLING_ACK status 0x05 (E_NOT_AUTHORIZED), and the
 frame does not reach the bus. `read` and `write` limit what a client sends; clients still receive all bus
-traffic. Device management connections (the ETS connection test) are not checked.
+traffic. A denied or unmatched KNXnet/IP client gets no answer at all, so it cannot open a tunnel and receives
+no bus traffic. Device management connections (the ETS connection test) of an accepted client are not limited
+by `read` / `write`.
 
-**End every section with `deny: 0.0.0.0 / 0.0.0.0`.** An address that matches no rule is not dropped:
-- in `[eibnetip]` it can still connect and receives all bus traffic, but every frame it sends is refused with
-  0x05 (as if `deny` only applied to sending);
-- in `[eibd]` it is accepted with deny rights;
-- in `[clients]` it gets full access (the default for unmatched TCP clients is not enforced).
+A Unix socket client has no IP address; the `[clients]` rules are applied to it as if it connected from
+`127.0.0.1`. The permissions of the socket file still apply as well. Every accepted TCP or Unix socket client
+can also use the management commands (change the log level, close connections, change the KNXnet/IP `maxauth`
+level).
 
-A section that is missing or empty allows everyone. The `[clients]` rules apply to the TCP server only; the Unix
-socket (`-u`) is not checked, so protect it with file permissions or do not enable it. Every accepted TCP or Unix
-socket client can also use the management commands (change the log level, close connections, change the
-KNXnet/IP `maxauth` level).
+Refused requests are logged at level `verbose`, for example `Blocked request from 192.168.1.99:50123 (no matching
+rule)` or `(rule 4)`.
+
+**Reload:** `SIGHUP` (`systemctl reload eibnetmux`) or `SIGUSR1` re-reads the file. The new file replaces the
+current rules completely, including `maxauth` (a removed `maxauth` line means `allow` again, and it also resets a
+level set with the management command) and the default: a section that becomes empty is open again, a section
+that gets its first rule denies unmatched clients from then on. New requests are checked against the new rules
+at once. Existing connections are checked again:
+- KNXnet/IP: a tunnel whose client is now denied is closed with a DISCONNECT_REQUEST. The other clients' rights
+  follow the new rules at once, because every frame is checked.
+- eibd, TCP and Unix socket: a connection whose client is now denied is closed; the others stay open. An eibd
+  client keeps the rights it had when it connected until it reconnects.
+
+These are logged at level `info` as `Connection 8 from 192.168.1.99 closed: not allowed by the reloaded security
+rules`.
 
 An invalid line (unknown type, invalid address or mask) makes the whole file invalid: at start-up eibnetmux logs
-the line and exits; on reload it keeps the current rules (`Error in new security definitions - keeping current
-set`). The file is re-read on `SIGUSR1` (`systemctl kill -s USR1 eibnetmux`), not on `SIGHUP`, which stops
-eibnetmux. Lines in the old `[users]`, `[authorisations]` and `[dhm]` sections are ignored with a warning; see
-[Removed compared to the original](#removed-compared-to-the-original).
+the line and exits; on reload it keeps the current rules and connections (`Error in new security definitions -
+keeping current set`). Lines in the old `[users]`, `[authorisations]` and `[dhm]` sections are ignored with a
+warning; see [Removed compared to the original](#removed-compared-to-the-original).
 
 ### Signals
 
 | Signal | Effect |
 |---|---|
 | `SIGINT`, `SIGTERM` | clean shutdown: the tunnel to the KNX interface is disconnected (the systemd unit uses `SIGINT`) |
-| `SIGUSR1` | re-read the security file (`-S`) |
+| `SIGHUP`, `SIGUSR1` | re-read the security file (`-S`); see [Security file](#security-file) for what happens to existing connections. Nothing else is reloaded (the log file is not reopened). Without `-S` the signal is logged and ignored. `systemctl reload eibnetmux` sends `SIGHUP`. |
 | `SIGUSR2` | write the debug ring buffer to the log; also writes a thread state dump `pth_state.dmp` to the current directory (`/` under systemd) |
-| `SIGHUP` | not handled: eibnetmux terminates (exit status 129). It does **not** reload the security file. |
+
+Up to 2.0.11, `SIGHUP` was not handled and terminated eibnetmux (exit status 129); `SIGUSR1` was the only reload
+signal and still works.
 
 ### EIBD server
 
@@ -322,8 +340,8 @@ Compared to eibnetmux 2.0.3 as released on SourceForge, this fork does not have:
   [Removed compared to the original](#removed-compared-to-the-original)); use `--security=file` and bind the
   servers to specific addresses. With the default settings, anyone who can
   reach UDP 3671 can program KNX devices.
-- Security file: addresses that match no rule are not dropped (see [Security file](#security-file)); end each
-  section with `deny: 0.0.0.0 / 0.0.0.0`. The Unix socket is not checked.
+- Security file: IPv4 rules with dotted masks only. Every accepted TCP or Unix socket client can use the
+  management commands. An eibd client keeps its rights until it reconnects after a reload.
 - While ETS programs devices, other clients doing their own device management (for example openHAB device
   things with `fetch=true`) can interfere. Pause them during larger downloads.
 
@@ -347,13 +365,14 @@ Option and security checks (2.0.12):
 
 ```bash
 test/options_check.sh eibnetmux/eibnetmux          # log level names and numbers, -h, -V, -A, invalid values
-test/security_check.sh eibnetmux/eibnetmux         # -S: allow/write/read/deny, first match, unmatched addresses,
-                                                   # [clients]/[eibd], SIGUSR1 reload, invalid file on reload
+test/security_check.sh eibnetmux/eibnetmux         # -S: allow/write/read/deny, first match, unmatched = deny in all
+                                                   # three servers, Unix socket, SIGHUP/SIGUSR1 reload with open
+                                                   # connections, empty sections, invalid file; RESULT: PASS/FAIL
 test/address_check.sh eibnetmux/eibnetmux -A 127.0.0.2   # own address in the KNXnet/IP packets
-test/sighup_check.sh eibnetmux/eibnetmux           # SIGHUP terminates eibnetmux
+test/sighup_check.sh eibnetmux/eibnetmux           # SIGHUP reloads the security file, eibnetmux keeps running
 ```
 
-`security_check.sh` uses the loopback addresses 127.0.0.10–15 and 127.0.1.5 as client addresses (Linux routes
+`security_check.sh` uses the loopback addresses 127.0.0.10–21 and 127.0.1.5 as client addresses (Linux routes
 all of 127.0.0.0/8 to the loopback interface).
 
 ## Licence

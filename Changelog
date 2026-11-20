@@ -70,6 +70,7 @@
 			removed (one unacknowledged frame per connection, in order; repeated tunnelling requests acked again
 			but not forwarded twice; out-of-sequence or wrong-channel requests discarded without ack).
 			Passing -X is now an error (unknown option): remove it from the systemd unit before upgrading.
+2026.11.20	v2.0.12
 			Named log levels: --log_level and --ring_level accept fatal, critical, error, warning, info, verbose,
 			debug and trace (that level and everything more severe; 32/48/56/60/61/63/191/4031), the single trace
 			categories trace-client/-server/-socket/-eibd and none, case-insensitive and combinable with ','
@@ -81,5 +82,11 @@
 			corrected: no -T, -e is TCP port 6720, -c/--maxsocketclients (default 20), -Q, -V, [ip][:port].
 			Security file (-S): a missing or invalid mask, address or type crashed eibnetmux (log arguments
 			swapped, NULL mask); without a mask a rule now matches the single address; an invalid rule makes
-			the whole file invalid (startup fails, SIGUSR1 reload keeps the current rules); maxauth also accepts
+			the whole file invalid (startup fails, a reload keeps the current rules); maxauth also accepts
 			'allow'; lines in the removed [users]/[authorisations]/[dhm] sections get a clear warning.
+			Security default deny: once a section has a rule, a client that matches no rule is denied like a
+			deny rule ([eibnetip]: requests dropped, no tunnel; [eibd]/[clients]: connection closed); an empty
+			or missing section stays open. The UNIX socket server (-u) is now checked against [clients] as
+			127.0.0.1. SIGHUP reloads the security file like SIGUSR1 (before, SIGHUP terminated eibnetmux);
+			a reload also resets maxauth and closes existing connections the new rules deny (EIBnet/IP tunnels
+			get a DISCONNECT_REQUEST); a reload without -S is logged and ignored.
