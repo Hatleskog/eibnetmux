@@ -27,6 +27,8 @@
 #include "config.h"
 #endif
 
+#include <stdio.h>
+
 /*
  * function declarations
  */
@@ -38,7 +40,7 @@ extern int      ConfigLoad( int argc, char **argv );
 extern void     configRelease( void );
 extern sSecurityConfig *configReadSecurity( void );
 extern void     configSecurityReleaseMemory( sSecurityConfig *secConf );
-extern void     Usage( char *progname );
+extern void     Usage( FILE *fp, char *progname );
 
 // network.c
 extern int      init_network( void );

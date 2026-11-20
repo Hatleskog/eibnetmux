@@ -1,6 +1,7 @@
 /*
  * eibnetmux - eibnet/ip multiplexer
  * Copyright (C) 2006-2009 Urs Zurbuchen <going_nuts@users.sourceforge.net>
+ * Modified 2026 by Espen Hatleskog
  * 
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -103,6 +104,12 @@ int network_getsourceaddress( const uint32_t ip_dest, uint32_t *ip_src )
     int             len;
     r_req           req;
     struct rtattr   *attributes;
+    
+    // -A/--address: use the fixed address for every peer, regardless of routing (2.0.12)
+    if( config.ip != 0 ) {
+        *ip_src = config.ip;
+        return( 0 );
+    }
     
     memset( &req, 0, sizeof( req ));
     memset( ip_src, 0, sizeof( *ip_src ));

@@ -1,5 +1,6 @@
 .\"                                      Hey, EMACS: -*- nroff -*-
-.TH EIBNETMUX 1 "April 27, 2009"
+.TH EIBNETMUX 1 "November 20, 2026"
+.\" Modified 2026 by Espen Hatleskog (eibnetmux fork, see CHANGES.md)
 .\" Some roff macros, for reference:
 .\" .nh        disable hyphenation
 .\" .hy        enable hyphenation
@@ -35,54 +36,69 @@ protocol.
 This program supports both the usual GNU command line syntax, with
 long options starting with two dashes (`-') as well as short
 options. A description of the options is included below.
+Optional arguments must be attached: with `=' to a long option, e.g.
+.BR \-\-eib_server=:3672 ,
+and directly (without `=') to a short option, e.g.
+.BR \-s:3672 .
+With a space in between, the value is not taken as the argument.
+The
+.B host
+argument (the KNX IP interface, default port 3671) is required.
 
 .TP
-.B \-s, \-\-eib_server [port]
+.B \-s, \-\-eib_server[=[ip][:port]]
 Activate the EIBnet/IP server for standard applications like ETS, etc.
-By default, the port is set to 3671, the standard EIBnet/IP port.
+By default, it listens on all addresses on UDP port 3671, the standard EIBnet/IP port.
+To change only the port, use
+.BR \-\-eib_server=:port .
 If you change the port number, a client will not find you using
 the standard EIBnet/IP search function.
 
 .TP
-.B \-t, \-\-tcp_server [port]
+.B \-t, \-\-tcp_server[=[ip][:port]]
 Activate the TCP socket server for
 .B eibnetmux
-clients. The default port is 4390.
+clients. The default is all addresses, port 4390.
 
 .TP
-.B \-u, \-\-unix_server [path]
+.B \-u, \-\-unix_server[=path]
 Activate the UNIX socket server for
 .B eibnetmux
 clients. The default path is /tmp/eibnetmux.
 
 .TP
-.B \-e, \-\-eibd_server [path]
-Activate the EIBD compatible server to support EIBD clients.
+.B \-e, \-\-eibd_server[=[ip][:port]]
+Activate the EIBD compatible TCP server to support EIBD clients
+(default: all addresses, port 6720).
 Please note that not all commands are supported.
 The complete list is defined in section
-.B EIBD COMPATIBILIY
+.BR "EIBD COMPATIBILITY" .
 
 .TP
-.B \-l, \-\-log_level <level>
-Set the log level, a bitmask of the levels to log (default 0: nothing).
+.B \-c, \-\-maxsocketclients=<number>
+Maximum number of simultaneous TCP and UNIX socket clients (default 20).
+
+.TP
+.B \-l, \-\-log_level=<level>
+Set the log level (default: nothing is logged).
 Please refer to section
 .B LOGGING
 for possible values.
 
 .TP
-.B \-L, \-\-log_dest <destination>
-Define where log information is sent to. See section
+.B \-L, \-\-log_dest=<destination>
+Define where log information is sent to (default file:/var/log/eibnetmux.log). See section
 .B LOGGING
 for possible values.
 
 .TP
-.B \-r, \-\-ring_level <level>
-Set the levels (bitmask as for
+.B \-r, \-\-ring_level=<level>
+Set the levels (names or number as for
 .BR \-\-log_level )
-that are logged to the ring buffer. Default: 128 (debug).
+that are logged to the ring buffer. Default: 128 (debug messages only).
 
 .TP
-.B \-R, \-\-ring_size <kilobytes>
+.B \-R, \-\-ring_size=<kilobytes>
 Set size of debug ring log buffer (default 32).
 Debug messages are sent to this ring log which is kept in memory.
 It is only dumped out to the to standard log file when the
@@ -92,24 +108,24 @@ program terminates and upon receiption of \fISIGUSR2\fP.
 .B \-d, \-\-daemon
 Run
 .B eibnetmux
-in daemon mode.
+in daemon mode. Do not use it under systemd with Type=simple.
 
 .TP
-.B \-i, \-\-user <username>
+.B \-i, \-\-user=<username|uid>
 Run
 .B eibnetmux
 as user
 .B <username>.
 
 .TP
-.B \-g, \-\-group <groupname>
+.B \-g, \-\-group=<groupname|gid>
 Run
 .B eibnetmux
 as group
 .B <groupname>.
 
 .TP
-.B \-p, \-\-pidfile <path>
+.B \-p, \-\-pidfile=<path>
 If set, 
 .B eibnetmux
 writes a file after startup containing its process id. This can
@@ -117,15 +133,15 @@ be used to tell the server to shutdown if it is running in
 daemon mode.
 
 .TP
-.B \-S, \-\-security <path>
+.B \-S, \-\-security=<path>
 If set, 
 .B eibnetmux
-reads this file for security definitions. See
+reads this file for security definitions (IP address based access rules). See
 .BR eibnetmux_security (5)
 for more information.
 
 .TP
-.B \-A, \-\-address <ip_address>
+.B \-A, \-\-address=<ip_address>
 The EIBnet/IP protocol requires that the sender puts his own IP address
 in some of the packets. While this is severe problem in NATed networks,
 it is also a challenge on a Unix system which can have multiple network
@@ -137,70 +153,86 @@ reason, want to overwrite this behaviour, you can specify the address to use
 with this option. Please note that this address will be used for any
 connection, disregarding any differing routing. So, be careful! The parameter
 .B ip_address
-must be a numeric IP address (format aaa.bbb.ccc.ddd).
+must be a numeric IP address (format aaa.bbb.ccc.ddd); an invalid address is an error.
+(Before 2.0.12 this option rejected valid addresses and had no effect.)
+
+.TP
+.B \-Q, \-\-dump
+Parse the options and the security file, print the resulting configuration and exit.
+
+.TP
+.B \-V, \-\-version
+Print the version and exit.
 
 .TP
 .B \-h, \-\-help
-Print a summary of command line arguments.
+Print a summary of command line arguments and exit.
 
 .SH LOGGING
-The log level is a bitmask, defined by adding the following values.
-Each value enables exactly one level, not that level and everything more severe:
-.B 4
-logs warnings only, but no errors, critical or fatal messages.
-Recommended for normal operation:
-.B 60
-(warning + error + critical + fatal);
-.B 61
-also logs info messages such as client connections;
-.B 767
-(levels 1 to 128 plus 512, trace server) for debugging.
+The log level is given as a name, a number, or a comma-separated list of both.
+The names of the levels include everything more severe:
 .RS
 .PD 0
+.TP 12
+.B fatal
+fatal messages (32)
 .TP
-.B 0
-none
+.B critical
+plus critical (48)
 .TP
-.B 1
-info
+.B error
+plus errors (56)
 .TP
-.B 2
-verbose
+.B warning
+plus warnings (60); recommended for normal operation
 .TP
-.B 4
-warning
+.B info
+plus info messages such as client connections (61)
 .TP
-.B 8
-error
+.B verbose
+plus verbose messages (63)
 .TP
-.B 16
-critical
+.B debug
+plus debug messages (191)
 .TP
-.B 32
-fatal
+.B trace
+plus all four traces below (4031); very verbose
 .TP
-.B 64
-user
-.TP
-.B 128
-debug
-.TP
-.B 256
-trace EIBnet/IP client requests/responses
-.TP
-.B 512
-trace EIBnet/IP server requests/responses
-.TP
-.B 1024
-trace eibnetmux socket server requests/responses
-.TP
-.B 2048
-trace EIBD requests/responses
-.TP
-.B 4096
-memory (only when built with \-\-enable\-memory)
+.B none
+nothing (0)
 .PD
 .RE
+
+Single trace categories can be added to a level, e.g.
+.BR \-\-log_level=warning,trace\-server :
+.RS
+.PD 0
+.TP 14
+.B trace\-client
+EIBnet/IP client requests/responses (tunnel to the KNX interface) (256)
+.TP
+.B trace\-server
+EIBnet/IP server requests/responses (512)
+.TP
+.B trace\-socket
+eibnetmux socket server requests/responses (1024)
+.TP
+.B trace\-eibd
+EIBD requests/responses (2048)
+.PD
+.RE
+
+Names are case-insensitive. An unknown name is an error.
+Numbers work as before: they are a bitmask, each bit enables exactly one
+level (1 info, 2 verbose, 4 warning, 8 error, 16 critical, 32 fatal, 128 debug,
+256/512/1024/2048 the traces above), so
+.B 60
+is the same as
+.B warning
+and
+.B 4
+logs warnings only, but no errors. Bits 64 (user) and 4096 (memory) are accepted
+but nothing is logged with them.
 
 The log destination is defined as:
 .RS
@@ -226,9 +258,24 @@ Write all log messages to standard error, e.g. to the systemd journal.
 .PD
 .RE
 
+.SH SIGNALS
+.RS
+.PD 0
+.TP 10
+.B SIGINT, SIGTERM
+clean shutdown (the tunnel to the KNX interface is disconnected)
+.TP
+.B SIGUSR1
+reload the security file; on an error the current rules are kept
+.TP
+.B SIGUSR2
+dump the ring buffer to the log
+.PD
+.RE
+
 .SH EIBD COMPATIBILITY
 EIBnetmux features an EIBD-compatible client interface which
-allows it to function as a drop-in replacement for EIBD for the above projects (and others).
+allows it to function as a drop-in replacement for EIBD for some EIBD clients.
 	
 However, due to a different focus, EIBnetmux only implements a subset of the functions offered by EIBD.
 The following command verbs are understood:

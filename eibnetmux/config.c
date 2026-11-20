@@ -26,20 +26,22 @@
  * 
  * options:
  * <client services>
- * -s --eib_server[=ip:port]            activate eibnet/ip server       default: no
- * -t --tcp_server[=ip:port]            activate tcp server             default: no
- * -u --unix_server                     activate unix socket server     default: no
- * -e --eibd_server[=ip:port]           activate eibd server            default: no
+ * -s --eib_server[=[ip][:port]]        activate eibnet/ip server       default: no (0.0.0.0:3671)
+ * -t --tcp_server[=[ip][:port]]        activate tcp server             default: no (0.0.0.0:4390)
+ * -u --unix_server[=path]              activate unix socket server     default: no (/tmp/eibnetmux)
+ * -e --eibd_server[=[ip][:port]]       activate eibd server            default: no (0.0.0.0:6720)
  * 
- *    --maxsocketclients=maximum        set maximum number of socket clients
- *                                                                      default: 5
+ * -c --maxsocketclients=maximum        set maximum number of socket clients
+ *                                                                      default: 20
  * 
  * <logging>
- * -l --log_level=level                 set log level (bitmask)         default: none
- *                                      (info, verbose, warning, error, critical, fatal, user, debug,
- *                                       trace client, trace server, trace socketserver, trace eibd, memory)
- *                                      each bit enables one level only: 4 = warnings, but no errors;
- *                                      60 = warning, error, critical and fatal
+ * -l --log_level=level                 set log level                   default: none
+ *                                      names (2.0.12): fatal, critical, error, warning, info, verbose,
+ *                                      debug, trace = that level and everything more severe;
+ *                                      trace-client, trace-server, trace-socket, trace-eibd = one category;
+ *                                      none; combine with ',' (e.g. warning,trace-server)
+ *                                      or a number (bitmask, each bit enables one level only):
+ *                                      60 = warning, error, critical and fatal = 'warning'
  * -L --log_dest=(udp: | syslog: | file:)parameter | stderr             default: -
  *                                      set log destination (protocol, host:port, filename)
  * -r --ring_level=level                set levels logged to ring buffer default: 128
@@ -52,7 +54,11 @@
  * -p --pidfile=file                    file to write pid to            default: -
  * -S --security=file                   file with security restrictions default: -
  * -A --address=ip-address              fixed IP address to use         default: -
- * -T --testmode                        run in testmode without connection to bus, looping back to myself
+ * -Q --dump                            print configuration and exit
+ * -V --version                         print version and exit
+ * -h --help                            print usage and exit
+ *
+ * loopback (no KNX interface): hostname = this eibnetmux's own eibnet/ip server (-s)
  *
  * KNXnet/IP frame order and sequence counter handling is always strict (2.0.11; -X/--strict_eibnet removed):
  * one unacknowledged frame per connection, in order; repeated frames acknowledged but not forwarded twice;
@@ -76,6 +82,7 @@
 #include <netinet/in.h>
 #include <arpa/inet.h>
 #include <errno.h>
+#include <limits.h>
 
 #ifdef WITH_AUTHENTICATION
 #include <polarssl/bignum.h>
@@ -149,6 +156,7 @@ static struct option option_list[] = {
     { "address",    1, NULL, 'A' },
     { "maxsocketclients", 1, NULL, 'c' },
     { "dump",       0, NULL, 'Q' },
+    { "help",       0, NULL, 'h' },
     { 0, 0, 0, 0 },                         // must be last entry, marks end of array
 };
 
@@ -176,42 +184,155 @@ static sFunctions functionAuthorisations[] = {
         
 };
 
-void Usage( char *progname )
+
+/*
+ * log level names (2.0.12)
+ * - ladder names: that level and everything more severe
+ * - trace-*: one trace category each
+ * names and decimal numbers (bitmask, as before) can be combined with ','; the values are or'ed
+ * 64 (user, never used) and 4096 (memory, empty macro) have no name
+ */
+typedef struct _sLogLevelName {
+    char            *name;
+    unsigned int    mask;
+} sLogLevelName;
+
+#define LOG_LADDER_FATAL    (zlogLevelFatal)
+#define LOG_LADDER_CRITICAL (LOG_LADDER_FATAL    | zlogLevelCritical)
+#define LOG_LADDER_ERROR    (LOG_LADDER_CRITICAL | zlogLevelError)
+#define LOG_LADDER_WARNING  (LOG_LADDER_ERROR    | zlogLevelWarning)
+#define LOG_LADDER_INFO     (LOG_LADDER_WARNING  | zlogLevelInfo)
+#define LOG_LADDER_VERBOSE  (LOG_LADDER_INFO     | zlogLevelVerbose)
+#define LOG_LADDER_DEBUG    (LOG_LADDER_VERBOSE  | zlogLevelDebug)
+#define LOG_TRACE_ALL       (zlogLevelTrace | zlogLevelCustom0 | zlogLevelCustom1 | zlogLevelCustom2)
+
+static sLogLevelName logLevelNames[] = {
+    { "none",           0 },
+    { "fatal",          LOG_LADDER_FATAL },                     // 32
+    { "critical",       LOG_LADDER_CRITICAL },                  // 48
+    { "error",          LOG_LADDER_ERROR },                     // 56
+    { "warning",        LOG_LADDER_WARNING },                   // 60
+    { "info",           LOG_LADDER_INFO },                      // 61
+    { "verbose",        LOG_LADDER_VERBOSE },                   // 63
+    { "debug",          LOG_LADDER_DEBUG },                     // 191
+    { "trace",          LOG_LADDER_DEBUG | LOG_TRACE_ALL },     // 4031
+    { "trace-client",   zlogLevelTrace },                       // 256
+    { "trace-server",   zlogLevelCustom0 },                     // 512
+    { "trace-socket",   zlogLevelCustom1 },                     // 1024
+    { "trace-eibd",     zlogLevelCustom2 },                     // 2048
+    { NULL, 0 }                             // must be last entry, marks end of array
+};
+
+
+/*!
+ * \brief parse a log level: number, name or comma-separated list of both
+ * 
+ * \param       arg                 command line argument
+ * \param       p_level             pointer to variable receiving the bitmask (unchanged on error)
+ * 
+ * \return                          0: ok, -1: error
+ */
+static int configParseLogLevel( const char *arg, unsigned int *p_level )
 {
-    fprintf( stderr, "Usage: %s [options] hostname[:port]\n"
-                     "where:\n"
-                     "  hostname[:port]                      defines remote eibnet/ip tunneling server with default port of 3671\n"
-                     "\n"
-                     "options:\n"
-                     "<client services>\n"
-                     "  -s --eib_server[=ip:port]            activate eibnet/ip server       default: no, port=3671\n"
-                     "  -t --tcp_server[=ip:port]            activate tcp server             default: no, port=4390\n"
-                     "  -u --unix_server[=path]              activate unix socket server     default: no, path=/tmp/eibnetmux\n"
-                     "  -e --eibd_server[=ip:port]           activate eibd server            default: no, port=$$$\n"
-                     "\n" 
-                     "<logging>\n"
-                     "  -l --log_level=level                 set log level                   default: 0\n"
-                     "                                       (0=none, 1=info, 2=verbose, 4=warning, 8=error, 16=critical)\n"
-                     "                                       (32=fatal 64=user 128=debug 256=trace client 512=trace server)\n"
-                     "                                       (1024=trace socketserver 2048=trace EIBD 4096=memory)\n"
-                     "                                       bitmask: add the values of the levels wanted, e.g.\n"
-                     "                                       60=warning..fatal, 61=also info, 767=debugging\n"
-                     "  -L --log_dest=udp:host:port          send log to udp receiver host @ port\n"
-                     "  -L --log_dest=file:filename          write log to file\n"
-                     "  -L --log_dest=syslog:facility        send log to syslog using facility\n"
-                     "  -L --log_dest=stderr                 write log to stderr (systemd journal)\n"
-                     "  -r --ring_level=level                set levels logged to ring buffer default: 128\n"
-                     "  -R --ring_size=kilobytes             set size of debug ring buffer   default: 32\n"
-                     "\n"
-                     "<behaviour>\n"
-                     "  -d --daemon                          run as daemon                   default: no\n"
-                     "  -i --user=username                   run process as user             default: -\n"
-                     "  -g --group=groupname                            and group            default: -\n"
-                     "  -p --pidfile=file                    file to write pid to            default: -\n"
-                     "  -S --security=file                   file with security restrictions default: -\n"
-                     "  -A --address=ip-address              fixed IP address to use         default: -\n"
-                     "  -T --testmode                        run in testmode                 default: no\n"
-                     "\n", basename( progname ));
+    char            *buf, *ptr, *token, *end;
+    unsigned long   value;
+    unsigned int    level = 0;
+    int             loop;
+    int             result = 0;
+    
+    if( arg == NULL || (buf = strdup( arg )) == NULL ) {
+        return( -1 );
+    }
+    ptr = buf;
+    while( (token = strsep( &ptr, "," )) != NULL ) {
+        while( isspace( (unsigned char)*token )) token++;
+        end = token + strlen( token );
+        while( end > token && isspace( (unsigned char)end[-1] )) *--end = '\0';
+        if( *token == '\0' ) {
+            result = -1;                        // empty argument or empty list element
+            break;
+        }
+        if( isdigit( (unsigned char)*token )) {
+            errno = 0;
+            value = strtoul( token, &end, 10 );
+            if( *end != '\0' || errno != 0 || value > UINT_MAX ) {
+                result = -1;
+                break;
+            }
+            level |= (unsigned int)value;
+            continue;
+        }
+        for( loop = 0; logLevelNames[loop].name != NULL; loop++ ) {
+            if( strcasecmp( token, logLevelNames[loop].name ) == 0 ) {
+                break;
+            }
+        }
+        if( logLevelNames[loop].name == NULL ) {
+            result = -1;
+            break;
+        }
+        level |= logLevelNames[loop].mask;
+    }
+    free( buf );
+    if( result == 0 ) {
+        *p_level = level;
+    }
+    return( result );
+}
+
+
+static void configLogLevelError( const char *option, const char *arg )
+{
+    fprintf( stderr, "Invalid log level '%s' for %s\n"
+                     "  use a number (bitmask) or names separated by ',':\n"
+                     "  fatal, critical, error, warning, info, verbose, debug, trace (that level and everything more severe),\n"
+                     "  trace-client, trace-server, trace-socket, trace-eibd (one trace category), none\n",
+                     arg, option );
+}
+
+
+void Usage( FILE *fp, char *progname )
+{
+    fprintf( fp, "Usage: %s [options] hostname[:port]\n"
+                 "where:\n"
+                 "  hostname[:port]                      KNX IP interface (KNXnet/IP tunnelling server), required;\n"
+                 "                                       default port 3671\n"
+                 "\n"
+                 "options (attach optional arguments: --eib_server=:3672, or -s:3672 without '='):\n"
+                 "<client services>\n"
+                 "  -s --eib_server[=[ip][:port]]        activate eibnet/ip server       default: no, 0.0.0.0:3671\n"
+                 "  -t --tcp_server[=[ip][:port]]        activate tcp server             default: no, 0.0.0.0:4390\n"
+                 "  -u --unix_server[=path]              activate unix socket server     default: no, /tmp/eibnetmux\n"
+                 "  -e --eibd_server[=[ip][:port]]       activate eibd server (tcp)      default: no, 0.0.0.0:6720\n"
+                 "  -c --maxsocketclients=number         max. tcp + unix socket clients  default: 20\n"
+                 "\n"
+                 "<logging>\n"
+                 "  -l --log_level=level                 set log level                   default: none\n"
+                 "                                       fatal, critical, error, warning, info, verbose, debug, trace:\n"
+                 "                                       that level and everything more severe (warning recommended)\n"
+                 "                                       single trace categories: trace-client, trace-server,\n"
+                 "                                       trace-socket, trace-eibd; combine with ',', e.g.\n"
+                 "                                       warning,trace-server; none = nothing\n"
+                 "                                       numbers (bitmask, as before) still work: 60 = warning\n"
+                 "  -L --log_dest=udp:host:port          send log to udp receiver host @ port\n"
+                 "  -L --log_dest=file:filename          write log to file               default: file:/var/log/eibnetmux.log\n"
+                 "  -L --log_dest=syslog:facility        send log to syslog using facility\n"
+                 "  -L --log_dest=stderr                 write log to stderr (systemd journal)\n"
+                 "  -r --ring_level=level                levels kept in the ring buffer  default: 128 (debug only)\n"
+                 "                                       (names or number as for --log_level)\n"
+                 "  -R --ring_size=kilobytes             set size of debug ring buffer   default: 32\n"
+                 "\n"
+                 "<behaviour>\n"
+                 "  -d --daemon                          run as daemon                   default: no\n"
+                 "  -i --user=username|uid               run process as user             default: -\n"
+                 "  -g --group=groupname|gid                        and group            default: -\n"
+                 "  -p --pidfile=file                    file to write pid to            default: -\n"
+                 "  -S --security=file                   file with security restrictions default: -\n"
+                 "  -A --address=ip-address              own IP address in KNXnet/IP     default: from routing table\n"
+                 "  -Q --dump                            print the configuration and exit\n"
+                 "  -V --version                         print the version and exit\n"
+                 "  -h --help                            print this help and exit\n"
+                 "\n", basename( progname ));
 }
 
 
@@ -266,7 +387,7 @@ int ConfigLoad( int argc, char **argv )
     
     
     opterr = 0;
-    while( ( c = getopt_long( argc, argv, "Vs::t::u::e::p:di:g:l:L:r:R:c:S:A:Q", option_list, NULL )) != -1 ) {
+    while( ( c = getopt_long( argc, argv, "Vs::t::u::e::p:di:g:l:L:r:R:c:S:A:Qh", option_list, NULL )) != -1 ) {
         switch( c ) {
             case 'V':
                 printf( "eibnetmux version %s", VERSION );
@@ -337,14 +458,20 @@ int ConfigLoad( int argc, char **argv )
                 }
                 break;
             case 'l':
-                config.log_level = atoi( optarg );
+                if( configParseLogLevel( optarg, &config.log_level ) != 0 ) {
+                    configLogLevelError( "-l/--log_level", optarg );
+                    return( -1 );
+                }
                 break;
             case 'L':
                 if( config.log_dest != NULL ) free( config.log_dest );
                 config.log_dest = strdup( optarg );
                 break;
             case 'r':
-                config.ring_level = atoi( optarg );
+                if( configParseLogLevel( optarg, &config.ring_level ) != 0 ) {
+                    configLogLevelError( "-r/--ring_level", optarg );
+                    return( -1 );
+                }
                 break;
             case 'R':
                 config.ring_size = atoi( optarg );
@@ -354,8 +481,10 @@ int ConfigLoad( int argc, char **argv )
                 config.security_file = strdup( optarg );
                 break;
             case 'A':
-                if( inet_aton( optarg, &fixed_address ) != 0 ) {
-                    fprintf( stderr, "Invalid IP address '%s' (%d - %s)\n", optarg, errno, strerror( errno ));
+                // inet_aton() returns non-zero on success (the test was inverted before 2.0.12)
+                if( inet_aton( optarg, &fixed_address ) == 0 ) {
+                    fprintf( stderr, "Invalid IP address '%s' for -A/--address\n", optarg );
+                    return( -1 );
                 } else {
                     fprintf( stderr, "Warning:\n" );
                     fprintf( stderr, "  You are overriding the standard source IP address determination mechanism.\n" );
@@ -368,6 +497,10 @@ int ConfigLoad( int argc, char **argv )
                 break;
             case 'Q':
                 config.dump = TRUE;
+                break;
+            case 'h':
+                Usage( stdout, argv[0] );
+                exit( 0 );
                 break;
             default:
                 return( -1 );
@@ -632,11 +765,12 @@ sSecurityConfig *configReadSecurity( void )
                     fld_address = strsep( &dst, "/" ); 
                     fld_mask = dst;
                     if( fld_type == NULL || fld_address == NULL ) {
-                        logWarning( THIS_MODULE, msgConfigSyntax, line_nr, "Format should be 'allow | deny | read | write: address [/ subnet-mask]'" );
+                        logError( THIS_MODULE, msgConfigSyntax, line_nr, "Format should be 'allow | deny | read | write: address [/ subnet-mask]'" );
+                        error = 1;
                         logDebug( THIS_MODULE, "(%s) | (%s)", fld_type, fld_address );
                     } else {
                         if( strcasecmp( fld_type, "maxauth" ) == 0 ) {
-                            if( strcasecmp( fld_address, "all" ) == 0 ) {
+                            if( strcasecmp( fld_address, "all" ) == 0 || strcasecmp( fld_address, "allow" ) == 0 ) {
                                 secConf->maxAuthEIBnet = secAddrTypeAllow;
                             } else if( strcasecmp( fld_address, "deny" ) == 0 ) {
                                 secConf->maxAuthEIBnet = secAddrTypeDeny;
@@ -645,8 +779,8 @@ sSecurityConfig *configReadSecurity( void )
                             } else if( strcasecmp( fld_address, "write" ) == 0 ) {
                                 secConf->maxAuthEIBnet = secAddrTypeWrite;
                             } else {
-                                logWarning( THIS_MODULE, msgConfigAddrType, line_nr, fld_address );
-                                return( NULL );
+                                logError( THIS_MODULE, msgConfigAddrType, line_nr, fld_address );
+                                error = 1;
                             }
                         } else {
                             p_newAddr = configParseAddress( SECTION_EIBNETIP, fld_type, fld_address, fld_mask, line_nr );
@@ -663,6 +797,8 @@ sSecurityConfig *configReadSecurity( void )
                                     p_newAddr->rule = 1;
                                     secConf->defaultAuthEIBnet = secAddrTypeDeny;
                                 }
+                            } else {
+                                error = 1;                      // invalid rule: reject the whole file (2.0.12)
                             }
                         }
                     }
@@ -681,11 +817,12 @@ sSecurityConfig *configReadSecurity( void )
                     fld_address = strsep( &dst, "/" ); 
                     fld_mask = dst;
                     if( fld_type == NULL || fld_address == NULL ) {
-                        logWarning( THIS_MODULE, msgConfigSyntax, line_nr, "Format should be 'allow | deny | read | write: address [/ subnet-mask]'" );
+                        logError( THIS_MODULE, msgConfigSyntax, line_nr, "Format should be 'allow | deny | read | write: address [/ subnet-mask]'" );
+                        error = 1;
                         logDebug( THIS_MODULE, "(%s) | (%s)", fld_type, fld_address );
                     } else {
                         if( strcasecmp( fld_type, "maxauth" ) == 0 ) {
-                            if( strcasecmp( fld_address, "all" ) == 0 ) {
+                            if( strcasecmp( fld_address, "all" ) == 0 || strcasecmp( fld_address, "allow" ) == 0 ) {
                                 secConf->maxAuthEIBD = secAddrTypeAllow;
                             } else if( strcasecmp( fld_address, "deny" ) == 0 ) {
                                 secConf->maxAuthEIBD = secAddrTypeDeny;
@@ -694,8 +831,8 @@ sSecurityConfig *configReadSecurity( void )
                             } else if( strcasecmp( fld_address, "write" ) == 0 ) {
                                 secConf->maxAuthEIBD = secAddrTypeWrite;
                             } else {
-                                logWarning( THIS_MODULE, msgConfigAddrType, line_nr, fld_address );
-                                return( NULL );
+                                logError( THIS_MODULE, msgConfigAddrType, line_nr, fld_address );
+                                error = 1;
                             }
                         } else {
                             p_newAddr = configParseAddress( SECTION_EIBD, fld_type, fld_address, fld_mask, line_nr );
@@ -712,6 +849,8 @@ sSecurityConfig *configReadSecurity( void )
                                     p_newAddr->rule = 1;
                                     secConf->defaultAuthEIBD = secAddrTypeDeny;
                                 }
+                            } else {
+                                error = 1;                      // invalid rule: reject the whole file (2.0.12)
                             }
                         }
                     }
@@ -728,7 +867,8 @@ sSecurityConfig *configReadSecurity( void )
                     fld_address = strsep( &dst, "/" ); 
                     fld_mask = dst;
                     if( fld_type == NULL || fld_address == NULL ) {
-                        logWarning( THIS_MODULE, msgConfigSyntax, line_nr, "Format should be 'allow | deny: address [/ subnet-mask]'" );
+                        logError( THIS_MODULE, msgConfigSyntax, line_nr, "Format should be 'allow | deny: address [/ subnet-mask]'" );
+                        error = 1;
                         logDebug( THIS_MODULE, "(%s) | (%s)", fld_type, fld_address );
                     } else {
                         p_newAddr = configParseAddress( SECTION_CLIENTS, fld_type, fld_address, fld_mask, line_nr );
@@ -745,6 +885,8 @@ sSecurityConfig *configReadSecurity( void )
                                 p_newAddr->rule = 1;
                                 secConf->defaultAuthClient = secAddrTypeDeny;
                             }
+                        } else {
+                            error = 1;                      // invalid rule: reject the whole file (2.0.12)
                         }
                     }
                     src = src + strlen( src ) -1;          // skip to end of line
@@ -1032,7 +1174,7 @@ static sSecurityAddr *configParseAddress( int section, char *txt_type, char *txt
         } else if( strcasecmp( txt_type, "deny" ) == 0 ) {
             type = secAddrTypeDeny;
         } else {
-            logWarning( THIS_MODULE, msgConfigAddrType, line_nr, txt_type );
+            logError( THIS_MODULE, msgConfigAddrType, line_nr, txt_type );
             return( NULL );
         }
     } else {
@@ -1045,20 +1187,22 @@ static sSecurityAddr *configParseAddress( int section, char *txt_type, char *txt
         } else if( strcasecmp( txt_type, "write" ) == 0 ) {
             type = secAddrTypeWrite;
         } else {
-            logWarning( THIS_MODULE, msgConfigAddrType, line_nr, txt_type );
+            logError( THIS_MODULE, msgConfigAddrType, line_nr, txt_type );
             return( NULL );
         }
     }
     
     // set address
     if( inet_pton( AF_INET, txt_address, (void *)&addr ) <= 0 ) {
-        logWarning( THIS_MODULE, msgConfigAddress, line_nr, txt_address );
+        logError( THIS_MODULE, msgConfigAddress, line_nr, txt_address );
         return( NULL );
     }
     
-    // set mask
-    if( inet_pton( AF_INET, txt_mask, (void *)&mask ) <= 0 ) {
-        logWarning( THIS_MODULE, msgConfigMask, line_nr, txt_mask );
+    // set mask; without '/ mask' the rule matches this single address (2.0.12; crashed before)
+    if( txt_mask == NULL ) {
+        mask = 0xffffffff;
+    } else if( inet_pton( AF_INET, txt_mask, (void *)&mask ) <= 0 ) {
+        logError( THIS_MODULE, msgConfigMask, line_nr, txt_mask );
         return( NULL );
     }
     

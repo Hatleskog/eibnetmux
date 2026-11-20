@@ -123,7 +123,7 @@ int main(int argc, char **argv )
     // signal( SIGINT, AbortSignalHandler );    // catch SIGINT (abort) to clean up
     
     if( ConfigLoad( argc, argv ) != 0 ) {
-        Usage( argv[0] );
+        Usage( stderr, argv[0] );
         exit( -1 );
     }
     
