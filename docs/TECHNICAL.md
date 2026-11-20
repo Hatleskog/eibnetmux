@@ -18,8 +18,8 @@ Item numbers are referenced in CHANGES.md.
    * `pth_abort` sets a flag and wakes the target thread with a private real-time signal through `ppoll()`, or
      with a condition broadcast. The target thread then exits through `pthread_exit()`. `pthread_cancel` is not
      used.
-   * Signals: SIGINT, SIGTERM, SIGHUP (since 2.0.12), SIGUSR1 and SIGUSR2 are blocked in every thread. The main thread is the dedicated
-     signal thread and receives them with `sigwait()`.
+   * Signals: SIGINT, SIGTERM, SIGHUP (since 2.0.12), SIGUSR1 and SIGUSR2 are blocked in every thread. The
+     main thread is the dedicated signal thread and receives them with `sigwait()`.
 2. **`terminateConnection()` / `eibdTerminateConnection()`** are declared `noreturn`. An out-of-range id no
    longer falls through to code that uses it. Both end through `pth_exit` → `pthread_exit()`.
 3. **The client library** (`libeibnetmux`, used by eibread/eibcommand/eibtrace and any C client) uses a header-only
@@ -27,9 +27,12 @@ Item numbers are referenced in CHANGES.md.
    `libeibnetmux.pc` no longer lists `-lpth`.
 4. **zLogger is replaced** by the built-in `eibnetmux/log.c`, which is protected by a mutex. It keeps the same
    `--log_dest=file:|syslog:|udp:` destinations, level masks, ring buffer (`SIGUSR2` dumps it) and line format.
-5. **PolarSSL is dropped.** It was only used for the optional client authentication. That feature is off by
-   default and is already disabled in every build without PolarSSL. The `-u`
-   option and the protocol stay unchanged, but authentication stays disabled, as before.
+5. **PolarSSL is dropped.** It was only used for the optional client authentication of the TCP/Unix socket
+   protocol (`[users]`, `[authorisations]`, `[dhm]`). In 2.0.3 that feature was built in whenever PolarSSL was
+   found; without PolarSSL it was left out. This fork is always built without it: the socket protocol is
+   unchanged apart from that, and the login commands `K`, `D` and `A` are answered with `E 0x04` (unknown
+   command). `doc/eibnetmux_protocol.odt` (2.0.3) still describes them; it was not updated. The helper programs'
+   sources (`hasher.c`, `dhm_genprime.c`), their man pages and `polarssl.m4` were deleted in 2.0.13.
 6. Bug fixes found along the way:
    * Unaligned writes into packed structs in `eibnetip.c` (GCC 9+ error; unsafe on ARM).
    * A crash when `/etc/protocols` is missing (`getprotobyname()` returns NULL): the code now falls back to
@@ -261,6 +264,35 @@ Item numbers are referenced in CHANGES.md.
       `EIBnetServerSecurityReload()` disconnects device management connections that lose `allow`.
     * Unix socket log lines name the socket instead of `127.0.0.1:0` (`Blocked request from the unix socket (as
       127.0.0.1, rule 2)`, `Connection request on the unix socket`).
+16. **`-i` / `-g` validation and the client samples (new in 2.0.13).**
+    * `ConfigLoad()` (`config.c`) looks a `-i` / `-g` value up with `getpwnam()` / `getgrnam()` first. If the
+      name is not found and the value is not a plain decimal number (`strtoul()`, whole string, at most
+      `INT_MAX`), it prints `Unknown user 'x' for -i/--user` (or `Unknown group 'x' for -g/--group`) to stderr and
+      returns -1; `main()` then prints the usage and exits with status 255. This happens while the command line
+      is parsed, before logging is set up, before `-d` and before any server socket is opened. Up to 2.0.12 an
+      unknown name left the id at 0, so eibnetmux ran on as root without a message, and a value such as `12abc`
+      was taken as 12. Numeric ids are still accepted without a passwd/group entry. Without `-i` / `-g` nothing
+      changes: no `setuid()` / `setgid()` is done. `test/options_check.sh` checks names, numbers, unknown names
+      and that start-up stops before the servers.
+    * `client_samples/` holds the client samples (eibnetmuxclientsamples 1.7.1 by Urs Zurbuchen, with the
+      build fixes of the unofficial 1.7.2). One non-recursive `Makefile.am` builds them against the in-tree
+      `libeibnetmux.la` and a libtool convenience library from `mylib.c`. The sources include
+      `<eibnetmux/enmx_lib.h>`; the Makefile copies the header to `$(builddir)/include/eibnetmux/` so that this
+      works in VPATH builds and `make distcheck`. `pth_search.c` (GNU Pth only, never built) is not included.
+    * Build: `--with-php-dir=DIR` (default `$(datadir)/php`) replaces the `grep php5` detection, `--enable-php`
+      is honoured without PHP in PATH (with a warning), and the PHP file is installed as `phplib_DATA`, so
+      `DESTDIR` works. `libeibnetmux.pc` uses `@libdir@` and `@includedir@`. The dead PolarSSL block,
+      `--disable-authentication`, `@LIBPOLARSSL@`, `-O0` in the daemon's `AM_CFLAGS` and the `WITH_AUTHENTICATION`
+      Makefile conditionals are gone.
+    * `enmx_errormessage()` (`client_lib/c/geterror.c`): the message table lacked a comma after "System
+      resource problem", so the compiler joined two strings and the table had 26 instead of 27 entries; codes
+      -19 to -25 returned the next code's text and -26 read past the end. The comma is added and the range
+      check uses the table size.
+    * `_enmx_send()` (`internal.c`) and the exit command in `enmx_close()` (`connection.c`) use `send()` with
+      `MSG_NOSIGNAL` (`ENMX_SEND_FLAGS` in `enmx_lib.private.h`, 0 where the flag does not exist) instead of
+      `write()`. A client denied by `[clients]` was killed by `SIGPIPE`; now `enmx_open()` returns
+      `ENMX_E_REGISTER_CLIENT`. The `enmx_close()` loop also stops on errors other than `EAGAIN` (before, it
+      retried forever, for example on `EPIPE` in a program that ignores `SIGPIPE`).
 
 ## openHAB KNX binding pointing to eibnetmux
 openHAB on the same host (`things/knx.things`). Only the bridge changes; the KNX device things and items stay the same:
@@ -281,7 +313,7 @@ If `--eib_server` binds to the LAN address, use that address for both `ipAddress
 
 ## ETS
 Add a KNXnet/IP interface by hand (or use discovery: eibnetmux answers SEARCH and DESCRIPTION as
-"eibnetmux 2.0.3"). Use the eibnetmux host's address and port 3671, tunnelling. NAT mode works since 2.0.6 (needed when ETS runs
+"eibnetmux" followed by the version, for example "eibnetmux 2.0.13"). Use the eibnetmux host's address and port 3671, tunnelling. NAT mode works since 2.0.6 (needed when ETS runs
 in a VM with NAT networking); 2.0.5 accepted the connection but ETS stalled on its data endpoint, and 2.0.4
 and older only work with NAT unticked. ETS then programs bus devices
 through the tunnel: T_Connect, T_Data_Connected with T_ACK, memory and property services, T_Disconnect.
@@ -295,7 +327,7 @@ Limits of eibnetmux's EIBnet/IP server. These are inherited from 2.0.3:
   (since 2.0.10; 2.0.9 let it take over), and B's other connection-oriented frames to D are discarded. That is
   the correct KNX behaviour, not a limit. A crashed owner frees D after 6 s, or at once when its connection closes.
 * Only link-layer tunnelling is supported. A bus monitor connection is only possible when eibnetmux is built
-  with `WITH_BUSMONITOR` and no other client is connected. Raw tunnelling, remote logging/configuration and
+  with `./configure --enable-busmonitor` and no other client is connected. Raw tunnelling, remote logging/configuration and
   routing (multicast) are not supported, and neither are KNXnet/IP Secure or Tunnelling v2 (TCP).
 * A *device management connection* to the interface itself answers the read-only properties listed in item 11
   (since 2.0.7). ETS cannot change eibnetmux's own properties, such as the tunnel address. This does not affect
@@ -319,17 +351,17 @@ Limits of eibnetmux's EIBnet/IP server. These are inherited from 2.0.3:
   without NAT) and `proto_check.py` against eibnetmux and the fake gateway; `test/run_lat.sh <eibnetmux> <loglevel>
   <n>` runs `fwd_latency.py`; `test/ratelimit_check.py <port>` triggers more than 10 rejections to check the
   warning rate limit.
-* `test/run_test.sh <eibnetmux> <eibread> <eibcommand>` (needs the command-line tools from the separate
-  eibnetmux client samples package) runs these checks: read, write, a second client, the 60 s heartbeat (`HEARTBEAT_WAIT=65`),
+* `test/run_test.sh <eibnetmux> <eibread> <eibcommand>` (the client samples, built in `client_samples/`
+  since 2.0.13) runs these checks: read, write, a second client, the 60 s heartbeat (`HEARTBEAT_WAIT=65`),
   the `SIGUSR2` dump and a clean `SIGINT` shutdown.
-* `test/eibserver_test.sh <eibnetmux> [seconds] [--ghost]` tests the EIBnet/IP server path with
+* `test/eibserver_test.sh <eibnetmux> [seconds] [--ghost] [--nat] [--idle]` tests the EIBnet/IP server path with
   `test/knx_tunnel_clients.py`. An ETS-like KNXnet/IP client runs point-to-point sessions against a
   simulated device 1.1.10 in the fake gateway: T_Connect, DeviceDescriptor_Read, Memory_Write and read-back,
   PropertyValue_Write/Read, T_ACKs and T_Disconnect. At the same time an openHAB-like client sends group
   writes and reads. The test checks sequence numbers, T_ACK latency (must be under 3 s), L_Data.con, that each
   client receives the other's telegrams, and clean DISCONNECTs. `--ghost` adds a third client that vanishes
-  without DISCONNECT. Set `MUX_ARGS="..."` to pass options to eibnetmux and `HB=60` for the heartbeat
-  interval. With `--idle` as the third argument, a client that only sends heartbeats is added (use a run longer
+  without DISCONNECT, and `--nat` makes the clients use NAT mode (HPAI 0.0.0.0:0). Set `MUX_ARGS="..."` to pass options to eibnetmux and `HB=60` for the heartbeat
+  interval. With `--idle`, a client that only sends heartbeats is added (use a run longer
   than 2 minutes).
 * `test/fwd_latency.py <host> <port> <M/MI/S> [--n N] [--gap S] [--limit S]` (2.0.10): client A sends N
   GroupValue_Reads one after the other and measures A's L_Data.con, client B's forwarded L_Data.ind and the
@@ -341,15 +373,17 @@ Limits of eibnetmux's EIBnet/IP server. These are inherited from 2.0.3:
 * `test/proto_check.py <port>` checks how KNXnet/IP sequence counters are handled: a repeated frame, an
   out-of-sequence frame, and CONNECTIONSTATE afterwards.
 * 2.0.12: `test/options_check.sh <eibnetmux>` checks the command line with `-Q` (log level names, numbers and
-  errors, `-h`, `-V`, `-A`); `test/security_check.sh <eibnetmux> [dir]` runs `sec_check.py` (KNXnet/IP clients
-  from several loopback source addresses: CONNECT, group write, group read, T_Connect, which frames reach the
-  fake gateway, who receives a group write) and `tcp_check.py` (TCP and Unix socket) against a security file,
-  then `sec_live.py` keeps KNXnet/IP, TCP, eibd and Unix connections open across a `SIGHUP` reload, followed
-  by a `SIGUSR1` reload to empty sections, back to rules, an invalid file, and a reload without `-S`; the
-  output is compared with the expected lines (`RESULT: PASS` / `FAIL`, exit status 1 on failure).
+  errors, `-h`, `-V`, `-A`; since 2.0.13 also `-i` / `-g`); `test/security_check.sh <eibnetmux> [dir]` runs
+  `sec_check.py` (KNXnet/IP clients from several loopback source addresses: CONNECT, group write, group read,
+  T_Connect, which frames reach the fake gateway, who receives a group write) and `tcp_check.py` (TCP and Unix
+  socket) against a security file, then `sec_live.py` keeps KNXnet/IP, TCP, eibd and Unix connections open
+  across a `SIGHUP` reload, followed by a `SIGUSR1` reload to empty sections, back to rules, an invalid file,
+  and a reload without `-S`; the output is compared with the expected lines (`RESULT: PASS` / `FAIL`, exit
+  status 1 on failure).
   `test/address_check.sh <eibnetmux> [-A ip]` shows the address in the HPAIs; `test/sighup_check.sh
   <eibnetmux> [dir]` checks that `SIGHUP` reloads and eibnetmux keeps running.
-* `test/stress_test.sh <bindir> [seconds] [workers]` (bindir with eibnetmux, eibread and eibcommand) runs parallel eibread/eibcommand workers and two bus
+* `test/stress_test.sh <bindir> [seconds] [workers]` (bindir with eibnetmux, eibread and eibcommand, for
+  example the `bin` directory of an install) runs parallel eibread/eibcommand workers and two bus
   monitors. It also kills monitor clients with `kill -9` to exercise the disconnect paths. It reports failures,
   the thread count, sanitizer output and whether shutdown was clean.
 

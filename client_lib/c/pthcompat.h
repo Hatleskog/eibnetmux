@@ -22,11 +22,6 @@
  *
  * All functions are static, so nothing named pth_* is exported from
  * libeibnetmux (no clash with a program that still links a real libpth).
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License as published by
- * the Free Software Foundation; either version 3 of the License, or
- * (at your option) any later version.
  */
 
 #ifndef ENMX_PTHCOMPAT_H_

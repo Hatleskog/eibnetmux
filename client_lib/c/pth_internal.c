@@ -18,7 +18,7 @@
  * Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
  *
  * \if DeveloperDocs
- *   \brief Internal functions, PTH versions
+ *   \brief Internal functions, "PTH" versions (GNU Pth calls emulated in pthcompat.h)
  * \endif
  */
 
@@ -48,7 +48,7 @@
  * \cond DeveloperDocs
  */
 /*!
- * \brief send a byte stream to the server (PTH version)
+ * \brief send a byte stream to the server ("PTH" version, see pthcompat.h)
  * 
  * \param   handle          connection handle as returned by enmx_open()
  * \param   buf             pointer to buffer
@@ -83,7 +83,7 @@ int _enmx_pth_send( ENMX_HANDLE handle, unsigned char *buf, uint16_t length )
 
 
 /*!
- * \brief receive a byte stream from the server (PTH version)
+ * \brief receive a byte stream from the server ("PTH" version, see pthcompat.h)
  * 
  * \param   handle          connection handle as returned by enmx_open()
  * \param   buf             pointer to receive buffer
@@ -134,7 +134,7 @@ int _enmx_pth_receive( ENMX_HANDLE handle, unsigned char *buf, uint16_t length, 
 
 
 /*!
- * \brief wait a little while (PTH version)
+ * \brief wait a little while ("PTH" version, see pthcompat.h)
  * 
  * \param   msec            milliseconds to wait
  */

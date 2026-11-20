@@ -1,6 +1,7 @@
 /*
  * eibnetmux - eibnet/ip multiplexer
  * Copyright (C) 2006-2009 Urs Zurbuchen <going_nuts@users.sourceforge.net>
+ * Modified 2026 by Espen Hatleskog
  * 
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -64,25 +65,19 @@
  */
 
 /*!
- * \brief authenticate user
+ * \brief authenticate user (not supported)
  * 
- * eibnetmux supports simple, password-based authentication for its socketserver clients.
- * To authenticate, a client must send username and corresponding password (full, not hashed).
- * To protect against network sniffers, secrets are encrypted before transmission.
- *
- * To calculate the encryption key, the client initiates the Diffie-Hellman-Merkle key exchange.
- * It receives the corresponding DHM parameters from the server, calculates its own public key
- * and sends it to the server. With this, both parties have enough information to independently
- * and secretly compute a shared session key which is used here only for encryption.
- * 
- * The C library only supports authentication if compiled with authentication support
- * which depends on the availability of the PolarSSL library.
+ * Client authentication (user name and password, encrypted with a Diffie-Hellman-Merkle
+ * key exchange through PolarSSL) was removed from this eibnetmux fork, and the library is
+ * always built without it. The function is kept for API/ABI compatibility: it does not
+ * contact the server and always fails with error code ENMX_E_AUTH_UNSUPPORTED.
+ * Use the server's security file (address rules) instead.
  * 
  * \param   handle          connection handle as returned by enmx_open()
  * \param   user            name of user trying to authenticate
  * \param   password        user's password
  * 
- * \return                  0: ok, -1: error (get error code with enmx_geterror), ENMX_E_NO_CONNECTION: invalid handle
+ * \return                  -1 (enmx_geterror() returns ENMX_E_AUTH_UNSUPPORTED), ENMX_E_NO_CONNECTION (-20): invalid handle
  */
 int enmx_auth( ENMX_HANDLE handle, char *user, char *password )
 {

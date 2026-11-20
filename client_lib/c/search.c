@@ -73,7 +73,7 @@ sENMX_Server *enmx_getservers( int seconds )
 }
 
 /*!
- * \brief return list of eibnetmux servers (PTH mode)
+ * \brief return list of eibnetmux servers ("PTH" variant, kept for compatibility)
  * 
  * The client sends an EIBnet/IP search request to the standard EIBnet/IP multicast IP address.
  * Active servers reply by sending their server information.
@@ -83,7 +83,8 @@ sENMX_Server *enmx_getservers( int seconds )
  * 
  * An eibnetmux server is only found if its EIBnet/IP server is active (-s given on command line)
  * 
- * This function uses PTH calls to cooperate in a non-preemptive thread environment. 
+ * In this fork GNU Pth is not used: this function behaves like enmx_getservers()
+ * (blocking POSIX I/O with poll() timeouts, see pthcompat.h).
  * 
  * \param   seconds         number of seconds to wait for servers to answer
  * 

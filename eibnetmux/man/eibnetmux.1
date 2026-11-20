@@ -1,5 +1,5 @@
 .\"                                      Hey, EMACS: -*- nroff -*-
-.TH EIBNETMUX 1 "November 20, 2026"
+.TH EIBNETMUX 1 "November 20, 2026" "eibnetmux 2.0.13"
 .\" Modified 2026 by Espen Hatleskog (eibnetmux fork, see CHANGES.md)
 .\" Some roff macros, for reference:
 .\" .nh        disable hyphenation
@@ -19,8 +19,8 @@ eibnetmux \- EIBnet/IP multiplexer.
 .SH DESCRIPTION
 .B eibnetmux
 allows multiple client applications to concurrently connect to an
-EIBnet/IP gateway, such as Siemens N148/21. by default, the gateways
-only support one connection, making it impossible to use the EIB
+EIBnet/IP (KNXnet/IP) interface. Many interfaces
+support only one tunnelling connection (or a few), making it impossible to use the EIB
 programming tool ETS, a visualisation solution, and other control tools
 at the same time. You either had to have a second interface, which is
 quite costly, or (for example) stop the visualisation when you wanted
@@ -103,8 +103,9 @@ that are logged to the ring buffer. Default: 128 (debug messages only).
 .B \-R, \-\-ring_size=<kilobytes>
 Set size of debug ring log buffer (default 32).
 Debug messages are sent to this ring log which is kept in memory.
-It is only dumped out to the to standard log file when the
-program terminates and upon receiption of \fISIGUSR2\fP.
+It is written to the log on receipt of \fISIGUSR2\fP
+(and also when the program terminates, but only in a build configured with
+.BR \-\-enable\-memory ).
 
 .TP
 .B \-d, \-\-daemon
@@ -117,14 +118,24 @@ in daemon mode. Do not use it under systemd with Type=simple.
 Run
 .B eibnetmux
 as user
-.B <username>.
+.B <username>
+(or the numeric uid) after the pid file is written and before the servers are started.
+An unknown user name is an error: eibnetmux prints
+.I Unknown user '...' for \-i/\-\-user
+and exits with status 255 before any server is started
+(up to 2.0.12 an unknown name was ignored and eibnetmux kept running as root).
+Without this option the user is not changed.
 
 .TP
 .B \-g, \-\-group=<groupname|gid>
 Run
 .B eibnetmux
 as group
-.B <groupname>.
+.B <groupname>
+(or the numeric gid); the group is changed before the user.
+An unknown group name is an error, as for
+.BR \-i .
+Without this option the group is not changed.
 
 .TP
 .B \-p, \-\-pidfile=<path>
@@ -145,7 +156,7 @@ for more information. The file is read again on \fISIGHUP\fR or \fISIGUSR1\fR.
 .TP
 .B \-A, \-\-address=<ip_address>
 The EIBnet/IP protocol requires that the sender puts his own IP address
-in some of the packets. While this is severe problem in NATed networks,
+in some of the packets. While this is a severe problem in NATed networks,
 it is also a challenge on a Unix system which can have multiple network
 interfaces and addresses. By default,
 .B eibnetmux
@@ -276,33 +287,69 @@ Nothing else is reloaded; the log is not reopened.
 Without \fB\-S\fR the signal is logged and ignored.
 .TP
 .B SIGUSR2
-dump the ring buffer to the log
+dump the ring buffer to the log, and write a thread state dump
+.I pth_state.dmp
+to the current directory (/ under systemd)
 .PD
 .RE
 
 .SH EIBD COMPATIBILITY
 EIBnetmux features an EIBD-compatible client interface which
 allows it to function as a drop-in replacement for EIBD for some EIBD clients.
-	
+
 However, due to a different focus, EIBnetmux only implements a subset of the functions offered by EIBD.
-The following command verbs are understood:
+The following requests are understood:
 .RS
 .PD 0
+.TP 8
+.B 0x0004
+EIB_RESET_CONNECTION
 .TP
 .B 0x0012
 EIB_OPEN_VBUSMONITOR
+.TP
 .B 0x0022
 EIB_OPEN_T_GROUP
+.TP
 .B 0x0023
 EIB_OPEN_T_BROADCAST
+.TP
 .B 0x0025
 EIB_APDU_PACKET
+.TP
 .B 0x0026
 EIB_OPEN_GROUPCON
+.TP
 .B 0x0027
 EIB_GROUP_PACKET
 .PD
 .RE
 
+The (non-virtual) bus monitor, device management and cache requests are answered with
+EIB_PROCESSING_ERROR, all other requests with EIB_INVALID_REQUEST.
+Access is controlled by the
+.B [eibd]
+section of the security file.
+
+.SH FILES
+.TP
+.I /var/log/eibnetmux.log
+default log destination
+.TP
+.I /tmp/eibnetmux
+default path of the UNIX socket (\fB\-u\fR)
+.TP
+.I ./pth_state.dmp
+thread state dump written on \fISIGUSR2\fR
+
+.SH SEE ALSO
+.BR eibnetmux_security (5),
+.BR enmx_init (3),
+.BR enmx_open (3)
+(the C client library libeibnetmux).
+The client samples (eibread, eibcommand, eibstatus, ...) and README.md, INSTALL and
+client_samples/README.md in the source distribution.
+
 .SH AUTHOR
-This manual page was written by Urs Zurbuchen <going_nuts@users.sourceforge.net>.
+This manual page was written by Urs Zurbuchen <going_nuts@users.sourceforge.net>
+and updated for the eibnetmux fork by Espen Hatleskog.

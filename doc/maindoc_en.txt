@@ -1,6 +1,7 @@
 /*
  * eibnetmux - eibnet/ip multiplexer
  * Copyright (C) 2006-2009 Urs Zurbuchen <going_nuts@users.sourceforge.net>
+ * Modified 2026 by Espen Hatleskog
  * 
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -25,13 +26,19 @@
  *
  * \section intro Introduction
  *
- * For latest information please visit
- * http://eibnetmux.sourceforge.net
+ * This is the documentation of the C client library libeibnetmux of the
+ * eibnetmux fork (2.0.4 and later, see README.md in the source tree). The original
+ * project is at http://eibnetmux.sourceforge.net; its installation instructions
+ * (GNU Pth, zLogger, PolarSSL, user authentication) do not apply to the fork.
+ *
+ * Programs include <eibnetmux/enmx_lib.h> and link with
+ * `pkg-config --cflags --libs libeibnetmux`. The library talks to eibnetmux's
+ * TCP server (eibnetmux -t, port 4390).
  *
  * EIBnetmux is an open source software project for domotic control.
  *
  * EIBnetmux extends the IP-reach of the KNX bus and adds support for multiple concurrent clients
- * to the standard IP Interface N148/21.
+ * to KNX IP interfaces that accept only one (or a few) tunnelling connections.
  *
  * In addition to the standard EIBnet/IP protocol, it features a very simple,
  * TCP/IP socket-based protocol which allows applications to easily retrieve and set data from/on the bus.
@@ -91,7 +98,7 @@
  *    - Reading KNX groups
  *    - Writing KNX groups
  *    - Monitoring KNX groups
- *    - Authentication
+ *    - Authentication (enmx_auth(): not supported, always fails; kept for compatibility)
  *    - Layer 7 connection-less/connection-oriented functions
  */
 

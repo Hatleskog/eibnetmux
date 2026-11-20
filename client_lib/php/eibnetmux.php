@@ -2,6 +2,7 @@
 /*
  * eibnetmux - eibnet/ip multiplexer
  * Copyright (C) 2006-2009 Urs Zurbuchen <going_nuts@users.sourceforge.net>
+ * Modified 2026 by Espen Hatleskog (documentation comments only)
  *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -41,7 +42,7 @@
  * @author		Urs Zurbuchen
  * @copyright 	2006-2009 Urs Zurbuchen <going_nuts@users.sourceforge.net>
  * @license 	http://www.opensource.org/licenses/gpl-3.0.html GPL
- * @link		http://eibnetmux.sourceforge.net
+ * @link		http://eibnetmux.sourceforge.net (original project; fork: README.md)
  * 
  */
 
@@ -525,14 +526,12 @@ class eibnetmux {
 	}
 	
 	/**
-	 * Authenticate to eibnetmux server.
+	 * Authenticate to eibnetmux server. NOT SUPPORTED - DO NOT CALL.
 	 * 
-	 * The eibnetmux server may be configured to restrict publicly accessible functionality.
-	 * For example, the administrator may chose to generally disallow sending to the bus
-	 * unless the user has been assigned special access rights.
-	 * 
-	 * Such users must authenticate to the server to take advantage of special access rights.
-	 * Authentication is based on username & password which must be specified by the caller.
+	 * Client authentication was removed from the eibnetmux fork (2.0.4 and later).
+	 * This function still sends the user name and password IN CLEAR TEXT. The server
+	 * answers "unknown command", the function returns -1, and the connection is then out
+	 * of step and must be closed. Use the server's security file (address rules) instead.
 	 * 
 	 * @param 		string		$user			name of user to authenticate for
 	 * @param 		string		$password		user's password
@@ -759,6 +758,10 @@ class eibnetmux {
 	
 	/**
 	 * Return log level of eibnetmux server.
+	 * 
+	 * Note for all mgmt_* functions: once the server's security file has rules in
+	 * [clients], management commands need an 'admin' rule for this client's address
+	 * (eibnetmux 2.0.12 and later); otherwise the server answers E_UNAUTHORISED (0x06).
 	 * 
 	 * The eibnetmux server client interface does not feature a command to directly
 	 * request and return the server's log level. Instead, the server's status is

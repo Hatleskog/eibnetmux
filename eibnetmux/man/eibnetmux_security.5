@@ -1,5 +1,5 @@
 .\"                                      Hey, EMACS: -*- nroff -*-
-.TH EIBNETMUX_SECURITY 5 "November 20, 2026"
+.TH EIBNETMUX_SECURITY 5 "November 20, 2026" "eibnetmux 2.0.13"
 .\" Modified 2026 by Espen Hatleskog (eibnetmux fork, see CHANGES.md)
 .\" Some roff macros, for reference:
 .\" .nh        disable hyphenation
@@ -52,7 +52,8 @@ and KNXnet/IP device management connections; in \fB[clients]\fR: normal use, but
 .TP
 admin
 \fB[clients]\fR only: like \fIallow\fR, plus the management commands of the socket protocol (status, get and
-set the log level, get and set the access block level, close connections, client connection state)
+set the log level, get and set the access block level, close connections, and disconnect or reconnect
+eibnetmux's tunnel to the KNX interface)
 .TP
 write
 group reads and writes; frames to individual addresses are refused
@@ -124,5 +125,37 @@ follow the new \fIadmin\fR rules from the next command on.
 .PD
 .RE
 
+.SH EXAMPLE
+192.168.1.0/24 is the home network, 192.168.1.20 the PC running ETS, 192.168.1.30 a visualisation,
+and openHAB runs on the same host as eibnetmux (KNX bridge to 127.0.0.1:3671).
+.PP
+.nf
+.RS
+[eibnetip]
+allow: 127.0.0.1 / 255.255.255.255      # openHAB on this host
+allow: 192.168.1.20 / 255.255.255.255   # ETS: everything, incl. programming
+read:  192.168.1.30 / 255.255.255.255   # group reads only
+write: 192.168.1.0  / 255.255.255.0     # rest of the LAN: group read/write
+                                        # everyone else: dropped
+
+[clients]
+admin: 192.168.1.20 / 255.255.255.255   # eibstatus, log level, tunnel on/off
+allow: 127.0.0.1 / 255.255.255.255      # eibread, eibcommand on this host
+
+[eibd]
+allow: 127.0.0.1 / 255.255.255.255
+.RE
+.fi
+.PP
+openHAB and ETS use KNXnet/IP, so they need rules in \fB[eibnetip]\fR;
+\fB[clients]\fR only applies to the TCP and UNIX socket protocol.
+Check a file with
+.BR "eibnetmux \-Q \-\-log_dest=stderr \-\-security=file host" .
+
+.SH SEE ALSO
+.BR eibnetmux (1),
+README.md in the source distribution (section "Security file").
+
 .SH AUTHOR
-This manual page was written by Urs Zurbuchen <going_nuts@users.sourceforge.net>.
+This manual page was written by Urs Zurbuchen <going_nuts@users.sourceforge.net>
+and updated for the eibnetmux fork by Espen Hatleskog.

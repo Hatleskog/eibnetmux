@@ -1,6 +1,7 @@
 /*!
  * eibnetmux - eibnet/ip multiplexer
  * Copyright (C) 2006-2009 Urs Zurbuchen <going_nuts@users.sourceforge.net>
+ * Modified 2026 by Espen Hatleskog
  * 
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -34,17 +35,6 @@
  * Demonstrates usage of the EIBnetmux server search functions.
  * 
  * It produces a list of all active EIBnetmux servers.
- * 
- * This version does NOT rely on the GNU Pth threading library.
- */
-/*!
- * \example pth_search.c
- * 
- * Demonstrates usage of the EIBnetmux server search functions.
- * 
- * It produces a list of all active EIBnetmux servers.
- * 
- * This version uses the GNU Pth threading library.
  */
 
 #include "config.h"

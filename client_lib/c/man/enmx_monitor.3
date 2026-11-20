@@ -1,11 +1,12 @@
 .\" Copyright (C) 2008 Urs Zurbuchen
+.\" Modified 2026 by Espen Hatleskog (eibnetmux fork)
 .\"
-.TH ENMX_MONITOR 3  2008-02-10 "" "eibnetmux Client Library"
+.TH ENMX_MONITOR 3  2026-11-20 "eibnetmux 2.0.13" "eibnetmux Client Library"
 .SH NAME
 enmx_monitor \- monitor packets sent to KNX groups
 .SH SYNOPSIS
 .nf
-.B #include <enmx_lib.h>
+.B #include <eibnetmux/enmx_lib.h>
 .sp
 .BI "unsigned char * enmx_monitor( ENMX_HANDLE " "handle, " "uint16_t " "mask, " "unsigned char *" "buf, " "uint16_t *" "buflen, " "uint16_t *" "length " );
 .fi
@@ -61,28 +62,28 @@ to retrieve the error cause.
 
 .SH "ERRORS"
 .TP
-.B ENMX_COMMUNICATION
+.B ENMX_E_COMMUNICATION
 Error when communicating with eibnetmux.
 .TP
-.B E_SERVER_ABORTED
+.B ENMX_E_SERVER_ABORTED
 Server closed connection
 .TP
-.B E_UNKNOWN_GROUP
+.B ENMX_E_UNKNOWN_GROUP
 Unknown group
 .TP
-.B E_INTERNAL
+.B ENMX_E_INTERNAL
 Internal error
 .TP
-.B E_NO_MEMORY
+.B ENMX_E_NO_MEMORY
 Out of memory
 .TP
-.B E_TIMEOUT
+.B ENMX_E_TIMEOUT
 Timeout while sending/receiving
 .TP
-.B E_WRONG_USAGE
+.B ENMX_E_WRONG_USAGE
 Connection was already used for different command
 .TP
-.B E_NO_CONNECTION
+.B ENMX_E_NO_CONNECTION
 Invalid connection handle
 
 .SH "EIB FRAME"
@@ -116,4 +117,5 @@ You are responsible to free the result buffer returned by
 .BR enmx_monitor (3)
 
 .SH AUTHOR
-This manual page was written by Urs Zurbuchen <going_nuts@users.sourceforge.net>.
+This manual page was written by Urs Zurbuchen <going_nuts@users.sourceforge.net>
+and updated for the eibnetmux fork by Espen Hatleskog.
