@@ -90,3 +90,8 @@
 			127.0.0.1. SIGHUP reloads the security file like SIGUSR1 (before, SIGHUP terminated eibnetmux);
 			a reload also resets maxauth and closes existing connections the new rules deny (EIBnet/IP tunnels
 			get a DISCONNECT_REQUEST); a reload without -S is logged and ignored.
+			Security file: new [clients] type admin (allow plus the management commands of the socket
+			protocol); once [clients] has rules, the management commands need admin and others get
+			E_UNAUTHORISED. eibd rights of open connections follow a reload (e.g. write -> read). maxauth: deny
+			refuses every client of that server like deny. KNXnet/IP device management connections need allow
+			(write/read: CONNECT_RESPONSE E_CONNECTION_TYPE 0x22) and are closed by a reload that removes it.

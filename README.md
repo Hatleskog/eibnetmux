@@ -45,7 +45,8 @@ details.
   corrected help text and man pages, and a security file parser that no longer crashes on a missing or invalid
   mask, address or type. Security file: clients that match no rule are denied once a section has rules, the Unix
   socket is checked (as 127.0.0.1), and `SIGHUP` / `systemctl reload` re-reads the file and closes existing
-  connections that the new rules deny.
+  connections that the new rules deny. The management commands need the new `[clients]` type `admin`,
+  `maxauth: deny` refuses a whole server, device management needs `allow`, and eibd rights follow a reload.
 
 ## Building
 
@@ -201,8 +202,10 @@ read:  192.168.1.30 / 255.255.255.255      # may read group addresses, not write
 write: 192.168.1.0  / 255.255.255.0        # rest of the LAN: group read and write, no device access
                                            # everyone else matches no rule: dropped
 
-[clients]                           # eibnetmux TCP (-t) and Unix socket (-u, checked as 127.0.0.1): allow or deny only
-allow: 127.0.0.1 / 255.255.255.255         # everyone else: connection closed
+[clients]                           # eibnetmux TCP (-t) and Unix socket (-u, checked as 127.0.0.1)
+admin: 192.168.1.20 / 255.255.255.255      # eibnetmux_status, log level changes, closing connections
+allow: 127.0.0.1 / 255.255.255.255         # local clients (openHAB, eibread, ...): normal use only
+                                           # everyone else: connection closed
 
 [eibd]                              # eibd-compatible server (-e)
 allow: 127.0.0.1 / 255.255.255.255         # everyone else: connection closed
@@ -220,26 +223,37 @@ networks.
 
 | Type | `[eibnetip]` (KNXnet/IP) and `[eibd]` | `[clients]` (TCP and Unix socket) |
 |---|---|---|
-| `allow` | everything, including point-to-point frames to devices (ETS programming) | accepted, full access |
+| `admin` | – (invalid there) | accepted, normal use and the management commands |
+| `allow` | everything, including point-to-point frames to devices (ETS programming) and device management connections | accepted, normal use (no management commands) |
 | `write` | group read and group write; frames to individual addresses are refused | – |
 | `read` | group reads (and read responses); group writes and individual frames are refused | – |
 | `deny` | KNXnet/IP: the request is dropped (no CONNECT_RESPONSE); eibd: the connection is closed | the connection is closed |
 | no matching rule (section has rules) | same as `deny` | same as `deny` |
-| section missing or empty | everyone has full access (still capped by `maxauth`) | everyone is accepted |
+| section missing or empty | everyone has full access (still capped by `maxauth`) | everyone is accepted, including the management commands |
 
 `maxauth: allow|write|read|deny` (`all` is the same as `allow`) in `[eibnetip]` or `[eibd]` caps every client of
-that server; `maxauth: write` stops even `allow` clients from programming devices.
+that server; `maxauth: write` stops even `allow` clients from programming devices. `maxauth: deny` switches the
+server off for everyone: KNXnet/IP requests get no answer, eibd connections are closed, as with `deny`.
 
 A KNXnet/IP client that is refused a frame gets the TUNNELLING_ACK status 0x05 (E_NOT_AUTHORIZED), and the
 frame does not reach the bus. `read` and `write` limit what a client sends; clients still receive all bus
 traffic. A denied or unmatched KNXnet/IP client gets no answer at all, so it cannot open a tunnel and receives
-no bus traffic. Device management connections (the ETS connection test) of an accepted client are not limited
-by `read` / `write`.
+no bus traffic.
+
+A KNXnet/IP device management connection (ETS's connection test, property reads of the interface) needs `allow`
+(after `maxauth`). A `write` or `read` client gets a CONNECT_RESPONSE with status 0x22 (E_CONNECTION_TYPE,
+"connection type not supported"), which every KNXnet/IP client understands; ETS then reports the interface as
+not supporting it. A denied or unmatched client gets no answer, as for tunnelling.
 
 A Unix socket client has no IP address; the `[clients]` rules are applied to it as if it connected from
-`127.0.0.1`. The permissions of the socket file still apply as well. Every accepted TCP or Unix socket client
-can also use the management commands (change the log level, close connections, change the KNXnet/IP `maxauth`
-level).
+`127.0.0.1`. The permissions of the socket file still apply as well.
+
+**Management commands** of the TCP/Unix protocol (status report and client list as shown by `eibnetmux_status`,
+get/set the log level, get/set the KNXnet/IP `maxauth` level, close a connection) need an `admin` rule once
+`[clients]` has rules. Other clients get the error `E_UNAUTHORISED` (`ENMX_E_UNAUTHORISED`, -12, in the C
+library) and stay connected; normal use (group reads/writes, monitoring) is not affected. Without `-S`, or with an
+empty `[clients]` section, every client can use them, as before. The check is made for each command, so a
+reload applies to open connections at once.
 
 Refused requests are logged at level `verbose`, for example `Blocked request from 192.168.1.99:50123 (no matching
 rule)` or `(rule 4)`.
@@ -251,10 +265,15 @@ that gets its first rule denies unmatched clients from then on. New requests are
 at once. Existing connections are checked again:
 - KNXnet/IP: a tunnel whose client is now denied is closed with a DISCONNECT_REQUEST. The other clients' rights
   follow the new rules at once, because every frame is checked.
-- eibd, TCP and Unix socket: a connection whose client is now denied is closed; the others stay open. An eibd
-  client keeps the rights it had when it connected until it reconnects.
+- KNXnet/IP device management: a connection whose client no longer has `allow` is closed with a
+  DISCONNECT_REQUEST.
+- eibd: a connection whose client is now denied (or `maxauth: deny`) is closed. The others get the new rights at
+  once, for example `write` -> `read`: the next group write is refused, reads still work.
+- TCP and Unix socket: a connection whose client is now denied is closed; the others stay open, and `admin`
+  is checked again at the next management command.
 
-These are logged at level `info` as `Connection 8 from 192.168.1.99 closed: not allowed by the reloaded security
+These are logged at level `info`, for example `Connection 8 from 192.168.1.99 closed: not allowed by the reloaded
+security rules` or `Connection 3 from 192.168.1.30: rights changed from write to read by the reloaded security
 rules`.
 
 An invalid line (unknown type, invalid address or mask) makes the whole file invalid: at start-up eibnetmux logs
@@ -340,8 +359,7 @@ Compared to eibnetmux 2.0.3 as released on SourceForge, this fork does not have:
   [Removed compared to the original](#removed-compared-to-the-original)); use `--security=file` and bind the
   servers to specific addresses. With the default settings, anyone who can
   reach UDP 3671 can program KNX devices.
-- Security file: IPv4 rules with dotted masks only. Every accepted TCP or Unix socket client can use the
-  management commands. An eibd client keeps its rights until it reconnects after a reload.
+- Security file: IPv4 rules with dotted masks only.
 - While ETS programs devices, other clients doing their own device management (for example openHAB device
   things with `fetch=true`) can interfere. Pause them during larger downloads.
 
@@ -367,13 +385,16 @@ Option and security checks (2.0.12):
 test/options_check.sh eibnetmux/eibnetmux          # log level names and numbers, -h, -V, -A, invalid values
 test/security_check.sh eibnetmux/eibnetmux         # -S: allow/write/read/deny, first match, unmatched = deny in all
                                                    # three servers, Unix socket, SIGHUP/SIGUSR1 reload with open
-                                                   # connections, empty sections, invalid file; RESULT: PASS/FAIL
+                                                   # connections, empty sections, invalid file, admin and the
+                                                   # management commands, eibd rights on reload, device management,
+                                                   # maxauth deny; RESULT: PASS/FAIL
 test/address_check.sh eibnetmux/eibnetmux -A 127.0.0.2   # own address in the KNXnet/IP packets
 test/sighup_check.sh eibnetmux/eibnetmux           # SIGHUP reloads the security file, eibnetmux keeps running
 ```
 
-`security_check.sh` uses the loopback addresses 127.0.0.10–21 and 127.0.1.5 as client addresses (Linux routes
-all of 127.0.0.0/8 to the loopback interface).
+`security_check.sh` uses the loopback addresses 127.0.0.10–30 and 127.0.1.5 as client addresses (Linux routes
+all of 127.0.0.0/8 to the loopback interface). With `EIBSTATUS=path/to/eibstatus` (client samples) it also checks
+that the C library reports a refused management command as `ENMX_E_UNAUTHORISED`.
 
 ## Licence
 

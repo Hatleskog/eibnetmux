@@ -33,10 +33,25 @@ is in `Changelog`.
   kept), and the default follows the new file (empty section open, section with rules denies unmatched clients).
   Existing connections that the new rules deny are closed (KNXnet/IP: DISCONNECT_REQUEST to the client; eibd,
   TCP, Unix: the connection is closed). A reload without `-S` is logged and ignored (before, it read a NULL path).
+- New `[clients]` type `admin` (item 15): the management commands of the TCP/Unix protocol (status, client list,
+  get/set log level, get/set `maxauth`, close a connection) need an `admin` rule once `[clients]` has rules;
+  `allow` clients get `E_UNAUTHORISED` (`ENMX_E_UNAUTHORISED` in the C library) and stay connected. Before,
+  every accepted client could use them. Without `-S` or with an empty `[clients]` nothing changes. Checked per
+  command, so a reload applies at once. **Upgrade note:** add `admin: <address>` for hosts that run
+  `eibnetmux_status` or change the log level.
+- eibd connections get the new rights on reload (for example `write` -> `read`, logged as `rights changed`);
+  before, they kept their rights until they reconnected.
+- `maxauth: deny` refuses every client of that server like `deny` (KNXnet/IP: no CONNECT_RESPONSE; eibd: the
+  connection is closed); before, clients were accepted and only their frames were refused.
+- KNXnet/IP device management connections need `allow` (after `maxauth`); `write` / `read` clients get the
+  CONNECT_RESPONSE status 0x22 (E_CONNECTION_TYPE), a reload closes connections that lose `allow`, and frames of
+  a connection without `allow` are discarded. Before, any accepted client could open one.
+- The Unix socket log lines no longer show a `:0` port (`Blocked request from the unix socket (as 127.0.0.1, rule
+  2)`).
 - `contrib/eibnetmux.service` uses `--log_level=warning`. **Upgrade note:** versions before 2.0.12 read a level
   name as 0 and log nothing, so keep `--log_level=60` until the new binary is installed.
-- New tests: `test/options_check.sh`, `test/security_check.sh` (with `sec_check.py`, `tcp_check.py` and
-  `sec_live.py`; prints `RESULT: PASS` or `FAIL`), `test/address_check.sh`, `test/sighup_check.sh`.
+- New tests: `test/options_check.sh`, `test/security_check.sh` (with `sec_check.py`, `tcp_check.py`,
+  `sec_live.py` and `sec_extra.py`; prints `RESULT: PASS` or `FAIL`), `test/address_check.sh`, `test/sighup_check.sh`.
 
 ## 2.0.11
 - Strict KNXnet/IP handling is now the only behaviour. The option `-X` / `--strict_eibnet`, the

@@ -232,8 +232,35 @@ Item numbers are referenced in CHANGES.md.
       After the new set is installed, `EIBnetServerSecurityReload()` checks every tunnelling connection's
       source address and sends a DISCONNECT_REQUEST to the control endpoint of each denied one, then frees the
       channel; `EIBDSecurityReload()` and `SocketSecurityReload()` call `shutdown()` on each denied socket
-      (`getpeername()`; Unix = 127.0.0.1), and the connection's own thread cleans up. eibd rights are fixed
-      when the client connects; KNXnet/IP rights are checked per frame and follow the new rules at once.
+      (`getpeername()`; Unix = 127.0.0.1), and the connection's own thread cleans up. KNXnet/IP rights are
+      checked per frame and follow the new rules at once.
+    * `admin` (new `eSecAddrType` value, `[clients]` only; in `[eibnetip]`/`[eibd]` it is an invalid type): the
+      management commands of the socket protocol (`SOCKET_CMD_MGMT_CLIENT`, `_GETLOG`, `_SETLOG`, `_GETBLOCK`,
+      `_SETBLOCK`, `_CLOSE`, `_STATUS`) go through `checkAuthorisation()` with the `authMgmt*` bits. Up to 2.0.11
+      that function allowed everything when built without authentication. Now, when `[clients]` has rules, these
+      bits need `securityCheck()` to return `admin` for the peer address, read with `getpeername()` at each command
+      (`socketPeerIp()`; Unix = 127.0.0.1), so a reload applies to open connections at the next command. A refusal
+      logs `Connection N from ip: management command refused (needs 'admin' in [clients])` and returns
+      `SOCKET_STAT_ERROR` / `E_UNAUTHORISED` (0x06) as the existing code path did; the C library maps that to
+      `ENMX_E_UNAUTHORISED` (-12) and the connection stays usable. Without `-S` or with an empty `[clients]`
+      the commands stay open (compatibility). Why a new type and not "allow = admin": hosts that only read and
+      write group addresses (openHAB, scripts) should not be able to close other clients' connections, change the
+      log level or the KNXnet/IP `maxauth`.
+    * eibd rights on reload: `EIBD_INFO` keeps the connection's `authorisation` and rule number; the frame check
+      reads it from there instead of a local variable, and `EIBDSecurityReload()` recomputes it (rule capped by
+      `maxauth`) and logs `Connection N from ip: rights changed from write to read by the reloaded security rules`.
+    * `maxauth: deny`: the KNXnet/IP and eibd servers cap the rule with `maxauth` before the accept/drop decision,
+      so a capped `deny` refuses like a `deny` rule (`Blocked request from ip:port (maxauth deny)`); the reload
+      functions use the same cap. The TCP/Unix server has no `maxauth`.
+    * Device management (`handleConnectRequest()`, `DEVICE_MGMT_CONNECTION`): the capped type must be `allow`,
+      otherwise the CONNECT_RESPONSE status is 0x22 E_CONNECTION_TYPE (logged as `Device management request from
+      ip refused: needs 'allow', has 'write'`). 0x22 is a KNXnet/IP Core v1 code that every client handles (ETS:
+      "not supported"); 0x28 E_AUTHORISATION_ERROR belongs to Core v2 / KNX Secure (extended CRI, credentials)
+      and older clients may not know it; 0x05 E_NOT_AUTHORIZED is not a CONNECT_RESPONSE code in the spec.
+      `handleDeviceManagement()` also discards frames of a connection without `allow`, and
+      `EIBnetServerSecurityReload()` disconnects device management connections that lose `allow`.
+    * Unix socket log lines name the socket instead of `127.0.0.1:0` (`Blocked request from the unix socket (as
+      127.0.0.1, rule 2)`, `Connection request on the unix socket`).
 
 ## openHAB KNX binding pointing to eibnetmux
 openHAB on the same host (`things/knx.things`). Only the bridge changes; the KNX device things and items stay the same:
