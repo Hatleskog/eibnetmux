@@ -76,7 +76,10 @@ void enmx_close( ENMX_HANDLE conn )
         secs = time( NULL ) + TIMEOUT;
         switch( temp->mode ) {
             case ENMX_MODE_STANDARD:
-                while( write( conn, &cmd_head, sizeof( cmd_head )) == -1 ) {
+                // the exit command is a courtesy: if eibnetmux has already closed the connection, give up
+                // (before 2.0.13 this was write(), which raised SIGPIPE, and an error other than EAGAIN
+                // looped forever)
+                while( send( conn, &cmd_head, sizeof( cmd_head ), ENMX_SEND_FLAGS ) == -1 ) {
                     if( errno == EAGAIN ) {
                         if( secs <= time( NULL )) {
                             break;
@@ -84,6 +87,7 @@ void enmx_close( ENMX_HANDLE conn )
                         usleep( 10 * 1000 );
                         continue;
                     }
+                    break;
                 }
                 break;
             case ENMX_MODE_PTH:
@@ -122,7 +126,11 @@ ENMX_HANDLE enmx_open( char *hostname, char *clientid )
 }
 
 /*!
- * \brief connection with eibnetmux socket server (PTH version)
+ * \brief connection with eibnetmux socket server ("PTH" variant)
+ * 
+ * Kept for compatibility. In this fork GNU Pth is not used: the connection uses the same
+ * blocking POSIX socket I/O with poll() timeouts as enmx_open() (see pthcompat.h). It blocks
+ * only the calling thread, so it can be used from POSIX threads.
  * 
  * \param   hostname        name or ip address and port of eibnetmux server, format hostname:port
  * \param   clientid        user selectable identification of client

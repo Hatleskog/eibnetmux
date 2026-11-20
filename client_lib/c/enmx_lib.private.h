@@ -1,6 +1,7 @@
 /*
  * eibnetmux - eibnet/ip multiplexer
  * Copyright (C) 2006-2009 Urs Zurbuchen <going_nuts@users.sourceforge.net>
+ * Modified 2026 by Espen Hatleskog
  * 
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -83,6 +84,15 @@
 
 // #define SOCKET_TCP_PORT                 4390
 #define TIMEOUT                 3
+// flags for send() on the connection to eibnetmux: no SIGPIPE when eibnetmux has closed the connection
+// (for example because of a [clients] rule in its security file); the call fails with EPIPE instead
+#include <sys/types.h>
+#include <sys/socket.h>
+#ifdef MSG_NOSIGNAL
+#define ENMX_SEND_FLAGS         MSG_NOSIGNAL
+#else
+#define ENMX_SEND_FLAGS         0
+#endif
 #define ENMX_LIB_INITIALISED    0
 #define ENMX_LIB_UNDEFINED     -1
 #define ENMX_MODE_STANDARD      0

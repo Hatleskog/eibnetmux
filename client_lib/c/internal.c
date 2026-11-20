@@ -1,6 +1,7 @@
 /*
  * eibnetmux - eibnet/ip multiplexer
  * Copyright (C) 2006-2009 Urs Zurbuchen <going_nuts@users.sourceforge.net>
+ * Modified 2026 by Espen Hatleskog
  * 
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -63,7 +64,9 @@ int _enmx_send( ENMX_HANDLE handle, unsigned char *buf, uint16_t length )
     flags = fcntl( handle, F_GETFL );
     fcntl( handle, F_SETFL, flags | O_NONBLOCK );
     now = time( NULL );
-    while( write( handle, buf, length ) == -1 ) {
+    // send() with MSG_NOSIGNAL: a server that closes the connection (for example a [clients] rule in its
+    // security file) gives ENMX_E_COMMUNICATION instead of killing the program with SIGPIPE
+    while( send( handle, buf, length, ENMX_SEND_FLAGS ) == -1 ) {
         if( errno == EAGAIN ) {
             if( now + TIMEOUT <= time( NULL )) {
                 result = ENMX_E_TIMEOUT;

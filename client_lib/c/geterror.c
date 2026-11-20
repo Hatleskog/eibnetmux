@@ -1,6 +1,7 @@
 /*
  * eibnetmux - eibnet/ip multiplexer
  * Copyright (C) 2006-2009 Urs Zurbuchen <going_nuts@users.sourceforge.net>
+ * Modified 2026 by Espen Hatleskog
  * 
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -61,7 +62,7 @@ static char *_messages[] = {
         "Library not initialised, call enmx_init()",
         "Client identifier must be specified",
         "Unable to register client identifier",
-        "System resource problem"
+        "System resource problem",
         "Invalid connection handle",
         "Library does not match/support version of EIBnetmux server",
         "No connection with other device established",
@@ -113,7 +114,7 @@ int enmx_geterror( ENMX_HANDLE handle )
  */
 char *enmx_errormessage( int errno )
 {
-    if( errno > 0 || errno < -26 ) {
+    if( errno > 0 || -errno >= (int)( sizeof( _messages ) / sizeof( _messages[0] ))) {
         return( _unknown );
     }
     

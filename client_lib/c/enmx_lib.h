@@ -1,6 +1,7 @@
 /*
  * eibnetmux - eibnet/ip multiplexer
  * Copyright (C) 2006-2009 Urs Zurbuchen <going_nuts@users.sourceforge.net>
+ * Modified 2026 by Espen Hatleskog
  * 
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -247,6 +248,8 @@ extern int                  enmx_mgmt_connect( ENMX_HANDLE handle );
 extern int                  enmx_mgmt_disconnect( ENMX_HANDLE handle );
 extern int                  enmx_mgmt_getloglevel( ENMX_HANDLE handle );
 extern int                  enmx_mgmt_setloglevel( ENMX_HANDLE handle, uint16_t level );
+extern int                  enmx_mgmt_getaccessblock( ENMX_HANDLE handle );  /* declared since 2.0.13 (exported before, but not declared) */
+extern int                  enmx_mgmt_setaccessblock( ENMX_HANDLE handle, uint16_t level );
 extern int                  enmx_mgmt_close_session( ENMX_HANDLE handle, int session_type, uint32_t session_id );
 extern sENMX_Status *       enmx_mgmt_getstatus( ENMX_HANDLE handle );
 extern void                 enmx_mgmt_releasestatus( sENMX_Status *status );
