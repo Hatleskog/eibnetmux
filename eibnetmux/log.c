@@ -204,6 +204,7 @@ static char *messages[] = {
     /* msgSecurityDevMgmtClosed */  "Device management connection %d from %s closed: the reloaded security rules do not give it 'allow'",
     /* msgSocketConnectionUnix */   "Connection request on the unix socket",
     /* msgSecurityMgmtRefused */    "Connection %d from %s: management command refused (needs 'admin' in [clients])",
+    /* msgEIBnetNoAck       */      "No acknowledgement on %s (channel %d) - disconnected",
 };
 
 

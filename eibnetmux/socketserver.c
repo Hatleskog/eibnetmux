@@ -1736,7 +1736,7 @@ void *SocketTCP( void *arg )
         pth_attr_set( thread_attr, PTH_ATTR_NAME, "SocketFromBusForward" );
         // remember the thread right away, so that the TCP and the unix socket server never both start one
         if( (tid_frombus = pth_spawn( thread_attr, SocketFromBusForward, NULL )) == NULL ) {
-            logFatal( THIS_MODULE, msgInitThread );
+            logFatal( THIS_MODULE, msgInitThread, "SocketFromBusForward" );
             Shutdown();
         }
     }
@@ -1793,7 +1793,7 @@ void *SocketTCP( void *arg )
         threadargs = allocMemory( THIS_MODULE, sizeof( sThreadArgs ), "Thread arg" );     // will be freed in SocketHandler()
         threadargs->sock = sock_con;
         if( pth_spawn( thread_attr, SocketHandler, (void *)threadargs ) == NULL ) {
-            logError( THIS_MODULE, msgInitThread );
+            logError( THIS_MODULE, msgInitThread, "SocketHandler" );
             close( sock_con );
         }
     }
@@ -1884,7 +1884,7 @@ void *SocketUnix( void *arg )
         pth_attr_set( thread_attr, PTH_ATTR_NAME, "SocketFromBusForward" );
         // remember the thread right away, so that the TCP and the unix socket server never both start one
         if( (tid_frombus = pth_spawn( thread_attr, SocketFromBusForward, NULL )) == NULL ) {
-            logFatal( THIS_MODULE, msgInitThread );
+            logFatal( THIS_MODULE, msgInitThread, "SocketFromBusForward" );
             Shutdown();
         }
     }
@@ -1945,7 +1945,7 @@ void *SocketUnix( void *arg )
         threadargs = allocMemory( THIS_MODULE, sizeof( sThreadArgs ), "Thread args" );     // will be freed in SocketHandler()
         threadargs->sock = sock_con;
         if( pth_spawn( thread_attr, SocketHandler, (void *)threadargs ) == NULL ) {
-            logError( THIS_MODULE, msgInitThread );
+            logError( THIS_MODULE, msgInitThread, "SocketHandler" );
             close( sock_con );
         }
     }

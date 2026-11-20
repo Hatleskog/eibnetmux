@@ -74,14 +74,14 @@ void queueInit( void )
     // set bitmask for all possible eibnet/ip client connections
     clientMaskUnused = 0;
     for( loop = EIBNETIP_MAXCLIENTS; loop < sizeof( clientmask_t ) * 8; loop++ ) {
-        clientMaskUnused |= (1 << loop);
+        clientMaskUnused |= ((clientmask_t)1 << loop);
     }
     clientMaskUnused = ~clientMaskUnused;
     
     // set bitmask for all possible eibnet/ip server connections
     eibnetMaskUnused = 0;
     for( loop = EIBNETIP_MAXCONNECTIONS +1; loop < sizeof( connmask_t ) * 8; loop++ ) {
-        eibnetMaskUnused |= (1 << loop);
+        eibnetMaskUnused |= ((connmask_t)1 << loop);
     }
     eibnetMaskUnused = ~eibnetMaskUnused;
     
@@ -414,11 +414,11 @@ static void queueAdd( void *module, unsigned char *buf, int len, eQueueType type
             // set all bits of pending_eibnet
             pending_eibnet--;
             pending_eibnet &= eibnetMaskUnused;
-            pending_eibnet &= 0xfe;
+            pending_eibnet &= ~(connmask_t)1;            // channel 0 is never used
             
             // remove originator if required
             if( type & queueTypeExcludeEibnet) {
-                pending_eibnet &= ~(1 << originator);
+                pending_eibnet &= ~((connmask_t)1 << originator);
             }
         }
         if( config.servers & (SERVER_TCP | SERVER_UNIX) ) {
@@ -443,7 +443,7 @@ static void queueAdd( void *module, unsigned char *buf, int len, eQueueType type
     if( type & queueTypeOriginator ) {
         if( config.servers & SERVER_EIBNET ) {
             pending_channels |= queueModuleServer;
-            pending_eibnet |= (1 << originator);
+            pending_eibnet |= ((connmask_t)1 << originator);
         }
     }
     

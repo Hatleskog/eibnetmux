@@ -65,6 +65,7 @@ sConfig                  config;
 sShutdownHandlers        callbacks[shutdownEntries];     // register functions called upon shutdown
 pth_t                    tid_main;
 time_t                   startupTime;
+int                      exitStatus = 0;         // 1 after a fatal error (see Shutdown())
 
 
 /*
@@ -495,7 +496,7 @@ int main(int argc, char **argv )
     
         } else {
             // shutdown
-            logDebug( THIS_MODULE, "Shutdown signal received" );
+            logDebug( THIS_MODULE, "Shutdown signal received%s", (exitStatus != 0) ? " (fatal error)" : "" );
             break;
         }
     }
@@ -518,7 +519,7 @@ int main(int argc, char **argv )
     
     pth_kill();
     logInfo( THIS_MODULE, msgShutdown );
-    return( 0 );
+    return( exitStatus );
 }
 
 

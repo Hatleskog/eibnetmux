@@ -50,7 +50,7 @@ void *allocMemory( void *module, size_t size, char *description )
     
     block = malloc( size + sizeof( sMemoryBlock ));
     if( block == NULL ) {
-        logFatal( module, msgMemory );
+        logFatal( module, msgMemory, description );
         Shutdown();
     }
     
@@ -89,7 +89,7 @@ void *reallocMemory( void *module, void *org, size_t size )
     
     block = realloc( block, size + sizeof( sMemoryBlock ));
     if( block == NULL ) {
-        logFatal( module, msgMemory );
+        logFatal( module, msgMemory, "realloc" );
         Shutdown();
     }
     
@@ -178,7 +178,7 @@ void *allocMemory( void *module, size_t size, char *description )
 
     ptr = malloc( size );
     if( ptr == NULL ) {
-        logFatal( module, msgMemory );
+        logFatal( module, msgMemory, description );
         Shutdown();
     }
     return( ptr );
@@ -190,7 +190,7 @@ void *reallocMemory( void *module, void *org, size_t size )
 
     ptr = realloc( org, size );
     if( ptr == NULL ) {
-        logFatal( module, msgMemory );
+        logFatal( module, msgMemory, "realloc" );
         Shutdown();
     }
     return( ptr );
@@ -203,6 +203,7 @@ void *reallocMemory( void *module, void *org, size_t size )
  */
 void Shutdown( void )
 {
+    exitStatus = 1;     // only called after a fatal error: exit status 1, so systemd (Restart=on-failure) restarts us (2.0.15)
     pth_raise( tid_main, SIGINT );
     while( true ) {
         pth_yield( NULL );

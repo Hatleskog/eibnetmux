@@ -154,6 +154,7 @@ typedef enum _eLogMsgId {
     msgSecurityDevMgmtClosed,
     msgSocketConnectionUnix,
     msgSecurityMgmtRefused,
+    msgEIBnetNoAck,
 } eLogMsgId;
 
 

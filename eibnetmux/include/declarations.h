@@ -50,6 +50,7 @@ extern int      network_getsourceaddress( uint32_t dest, uint32_t *src );
 
 // util.c
 extern void     Shutdown( void );
+extern int      exitStatus;
 extern char     *hexdump( void *logger, void *string, int len );
 extern char     *ip_addr( uint32_t ip, char *buf );
 extern char     *knx_group( void *logger, uint16_t knxaddress );

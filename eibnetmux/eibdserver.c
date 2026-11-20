@@ -697,7 +697,7 @@ void *EIBDHandler( void *arg )
                     cmd = EIB_PROCESSING_ERROR;
                     break;
                 default:
-                    logError( THIS_MODULE, msgEIBDBadCommand, eibdcon[clientid].connectionid, cmd );
+                    logError( THIS_MODULE, msgEIBDBadCommand, eibdcon[clientid].connectionid, eibdGetCommandName( cmd ), cmd );
                     eibdFlushRest( clientid, req_header.size -2 );
                     cmd = EIB_INVALID_REQUEST;
                     break;
@@ -1069,7 +1069,7 @@ void *EIBDListener( void *arg )
         pth_attr_set( thread_attr, PTH_ATTR_JOINABLE, FALSE );
         pth_attr_set( thread_attr, PTH_ATTR_NAME, "EIBDFromBusForward" );
         if( pth_spawn( thread_attr, eibdFromBusForward, NULL ) == NULL ) {
-            logFatal( THIS_MODULE, msgInitThread );
+            logFatal( THIS_MODULE, msgInitThread, "EIBDFromBusForward" );
             Shutdown();
         }
     }
@@ -1137,7 +1137,7 @@ void *EIBDListener( void *arg )
         memcpy( &threadargs->client, &client, sizeof( struct sockaddr_in ));
         threadargs->rule = rule;
         if( pth_spawn( thread_attr, EIBDHandler, (void *)threadargs ) == NULL ) {
-            logError( THIS_MODULE, msgInitThread );
+            logError( THIS_MODULE, msgInitThread, "EIBDHandler" );
             close( eibd_con );
         }
     }
