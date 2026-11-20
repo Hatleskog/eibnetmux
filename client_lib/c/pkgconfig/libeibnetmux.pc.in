@@ -1,12 +1,12 @@
 # Modified 2026 by Espen Hatleskog
 prefix=@prefix@
 exec_prefix=${prefix}
-libdir=${exec_prefix}/lib
-includedir=${prefix}/include
+libdir=@libdir@
+includedir=@includedir@
 
 Name: eibnetmux
-Description: Multiplexes several clients onto one EIBnet/IP server (e.g. Siemens N148/21)
+Description: Client library for eibnetmux (KNX/EIB access through the eibnetmux server)
 Version: @VERSION@
 Libs: -L${libdir} -leibnetmux -lm
-Libs.private: @LIBPTH@ @LIBPOLARSSL@
+Libs.private: @LIBPTH@
 Cflags: -I${includedir}

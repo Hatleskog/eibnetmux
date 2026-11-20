@@ -1,20 +1,14 @@
 #
 # eibnetmux - eibnet/ip multiplexer
+# Modified 2026 by Espen Hatleskog
 #
 
 AUTOMAKE_OPTIONS = foreign
 
 MAINTAINERCLEANFILES    = Makefile.in
 
+# legacy PHP client library: copied as is (configure --enable-php [--with-php-dir=DIR])
+phplibdir = @PHP_INSTALLDIR@
+phplib_DATA = eibnetmux.php
+
 EXTRA_DIST = eibnetmux.php
-
-# settings
-SRCDIR = .
-PHP_INSTALLDIR ?= /usr/share/php5
-INSTALL= install
-
-clean:
-
-install:
-	$(INSTALL) -d -v $(prefix)/$(PHP_INSTALLDIR)
-	$(INSTALL) -c -m 644 -v $(SRCDIR)/eibnetmux.php $(prefix)/$(PHP_INSTALLDIR)/eibnetmux.php

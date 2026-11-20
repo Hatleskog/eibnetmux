@@ -6,7 +6,6 @@ AC_CONFIG_HEADERS(config.h)
 AC_PREREQ(2.60)
 AC_SUBST(VERSION)
 
-dnl check these out
 AC_CANONICAL_HOST
 AC_STDC_HEADERS
 
@@ -20,9 +19,6 @@ AC_LANG_C
 AC_PROG_LIBTOOL
 AC_PROG_INSTALL
 AC_PROG_MAKE_SET
-
-dnl Local m4 macros
-dnl AC_CONFIG_MACRO_DIR( ./m4_macros )
 
 dnl Checks for libraries.
 dnl GNU Pth is no longer required - eibnetmux uses POSIX threads (eibnetmux/pthcompat.c)
@@ -103,39 +99,8 @@ AC_MSG_RESULT( $enable_clientonly )
 AM_CONDITIONAL( MINIMAL_BUILD, test x$enable_clientonly = xtrue )
 dnl zLogger is no longer required - eibnetmux uses a small built-in logger (eibnetmux/log.c)
 
-dnl ----------------------
-dnl -                    -
-dnl - authentication     -
-dnl -                    -
-dnl ----------------------
-dnl authentication (requires PolarSSL for encryption support)
-dnl PolarSSL is no longer supported: authentication (encrypted passwords) is always disabled
-LIBPOLARSSL=""
-AC_SUBST(LIBPOLARSSL)
-if test "$LIBPOLARSSL" = "-lpolarssl -lz"; then
-  POLARSSL_LEN_TYPE
-  POLARSSL_HAVEGE_RANDOM
-  AC_MSG_CHECKING(--disable-authentication argument)
-  AC_ARG_ENABLE( authentication,
-      AS_HELP_STRING( [--disable-authentication], [Disable authentication support (even if PolarSSL is available).] ),
-      [case ${enableval} in
-         yes) disable_authsupport=false ;;
-          no) disable_authsupport=true ;;
-           *) AC_MSG_ERROR( bad value ${enableval} for --disable_authentication ) ;;
-       esac],
-      [disable_authsupport=false] )
-  AC_MSG_RESULT($disable_authsupport)
-  if test "$disable_authsupport" = "false"; then
-    AC_DEFINE([WITH_AUTHENTICATION], [], [Enable authentication support, including password encryption])
-    dnl AC_SUBST([HASHER],['eibnetmux_hash${EXEEXT}'])
-    dnl AC_SUBST([DHM_KEYGEN],['eibnetmux_dhm${EXEEXT}'])
-    AC_CHECK_LIB( polarssl, havege_init, [HAVE_HAVEGE=1], [AC_MSG_WARN(not found - not using HAVEGE (HArdware Volatile Entropy Gathering and Expansion))], [-lz] )
-    AC_CHECK_HEADERS( polarssl/dhm.h,,AC_MSG_ERROR(eibnetmux requires PolarSSL for authentication support - see http://www.polarssl.org))
-  fi
-  AM_CONDITIONAL( WITH_AUTHENTICATION, test x$disable_authsupport = xfalse )
-else
-  AM_CONDITIONAL( WITH_AUTHENTICATION, test 0 = 1 )
-fi
+dnl Client authentication (encrypted passwords via PolarSSL) was removed in 2.0.4 (see README.md,
+dnl "Removed compared to the original"). WITH_AUTHENTICATION is never defined.
 
 dnl ----------------------
 dnl -                    -
@@ -161,35 +126,55 @@ dnl -                    -
 dnl - php client library -
 dnl -                    -
 dnl ----------------------
-AC_MSG_CHECKING( if php is installed )
-[php_installed=false]
-[enable_phplib=false]
-if php --info > /dev/null 2>&1; then
-  [php_installed=true]
-fi
-AC_MSG_RESULT($php_installed)
-if test "$php_installed" = "true"; then
-  AC_MSG_CHECKING( if php client library is requested )
-  AC_ARG_ENABLE( php,
-      AS_HELP_STRING( [--enable-php], [Install PHP client library (if PHP is installed on system).] ),
-      [case ${enableval} in
-         yes) enable_phplib=true ;;
-          no) enable_phplib=false ;;
-           *) AC_MSG_ERROR( [bad value ${enableval} for --enable-php] ) ;;
-       esac],
-      [enable_phplib=false] )
-  AC_MSG_RESULT( $enable_phplib )
-  if test "$enable_phplib" = "true"; then
-    [PHP_INSTALLDIR=`php --info | grep include_path | sed -e 's,.*=> \(.*\) => .*,\1,' | tr : "\n" | grep php5 | head -n 1`]
-    AC_MSG_RESULT( PHP target directory is $PHP_INSTALLDIR )
-    AC_SUBST(PHP_INSTALLDIR)
+dnl The PHP library (client_lib/php/eibnetmux.php) is legacy: it is copied as is, nothing is compiled.
+dnl Install directory: --with-php-dir=DIR, default ${datadir}/php. Put DIR in PHP's include_path
+dnl (Debian/Raspberry Pi OS: --with-php-dir=/usr/share/php).
+AC_MSG_CHECKING( if the php client library is requested )
+AC_ARG_ENABLE( php,
+    AS_HELP_STRING( [--enable-php], [Install the (legacy) PHP client library eibnetmux.php (default: no)] ),
+    [case ${enableval} in
+       yes) enable_phplib=true ;;
+        no) enable_phplib=false ;;
+         *) AC_MSG_ERROR( [bad value ${enableval} for --enable-php] ) ;;
+     esac],
+    [enable_phplib=false] )
+AC_MSG_RESULT( $enable_phplib )
+AC_ARG_WITH( php-dir,
+    AS_HELP_STRING( [--with-php-dir=DIR], [Where --enable-php installs eibnetmux.php (default: DATADIR/php)] ),
+    [ case "$withval" in
+        yes|no|"") AC_MSG_ERROR( [--with-php-dir needs a directory] ) ;;
+        *) PHP_INSTALLDIR="$withval" ;;
+      esac ],
+    [ PHP_INSTALLDIR='${datadir}/php' ] )
+AC_SUBST(PHP_INSTALLDIR)
+if test "$enable_phplib" = "true"; then
+  AC_MSG_CHECKING( if php is installed )
+  if php --version > /dev/null 2>&1; then
+    AC_MSG_RESULT( [yes] )
+  else
+    AC_MSG_RESULT( [no] )
+    AC_MSG_WARN( [--enable-php was given, but php was not found in PATH. eibnetmux.php is installed anyway.] )
   fi
-dnl else
-dnl   [PHP_INSTALLDIR=]
-dnl   AC_SUBST(PHP_INSTALLDIR)
 fi
 AM_CONDITIONAL( PHP_CLIENT, test x$enable_phplib = xtrue )
 
+
+dnl ----------------------
+dnl -                    -
+dnl - client samples     -
+dnl -                    -
+dnl ----------------------
+AC_MSG_CHECKING( if the client samples are built )
+AC_ARG_ENABLE( samples,
+    AS_HELP_STRING( [--disable-samples], [Do not build and install the client sample programs eibread, eibcommand, eibstatus, ... (client_samples/)] ),
+    [case ${enableval} in
+       yes) enable_samples=true ;;
+        no) enable_samples=false ;;
+         *) AC_MSG_ERROR( [bad value ${enableval} for --enable-samples] ) ;;
+     esac],
+    [enable_samples=true] )
+AC_MSG_RESULT( $enable_samples )
+AM_CONDITIONAL( BUILD_SAMPLES, test x$enable_samples = xtrue )
 
 dnl ----------------------
 dnl -                    -
@@ -215,6 +200,7 @@ else
     DOXYGEN=""
   fi
 fi
+AC_SUBST(DOXYGEN)
 AM_CONDITIONAL( DOXYGEN_AVAILABLE, test x$DOXYGEN != x )
 
 dnl ------------------------------------
@@ -254,13 +240,14 @@ AC_ARG_WITH( phpdoc,
 if test -z "$PHPDOC" ; then
    AC_MSG_RESULT( [no] )
 else
-  if $PHPDOC > /dev/null 2>&1; then
+  if $PHPDOC --version > /dev/null 2>&1; then
     AC_MSG_RESULT( [yes] )
   else
     AC_MSG_RESULT( [no] )	
     PHPDOC=""
   fi
 fi
+AC_SUBST(PHPDOC)
 AM_CONDITIONAL( PHPDOC_AVAILABLE, test x$PHPDOC != x )
 
 
@@ -269,6 +256,7 @@ AC_OUTPUT( Makefile
 		   client_lib/Makefile client_lib/c/Makefile
 		   client_lib/c/pkgconfig/Makefile client_lib/c/pkgconfig/libeibnetmux.pc
 		   client_lib/php/Makefile
+		   client_samples/Makefile
 		   webmon/Makefile webmon/index.php
 		   doc/Makefile doc/clib.doxyfile doc/dev.doxyfile )
 
@@ -294,37 +282,36 @@ if test "${enable_clientonly}" = "true"; then
 else
   AC_MSG_NOTICE( [- full build (server and client library)                       (--disable-clientonly)] )
 fi
-if test "$LIBPOLARSSL" != "-lpolarssl"; then
-  AC_MSG_NOTICE( [- authentication support disabled                              (PolarSSL not available)] )
-else
-  if test "$disable_authsupport" = "false"; then
-    AC_MSG_NOTICE( [- authentication support enabled                               (--enable-authentication)])
-  else
-    AC_MSG_NOTICE( [- authentication support disabled (by user)                    (--disable-authentication)] )
-  fi
-fi
+AC_MSG_NOTICE( [- client authentication not supported                         (removed, see README.md)] )
 if test "${enable_busmonitorsupport}" = "true"; then
   AC_MSG_NOTICE( [- bus monitor support enabled                                  (--enable-busmonitor)] )
 else
-  AC_MSG_NOTICE( [- no bus monitor support                                       (--disable-busmonitor)] )
+  AC_MSG_NOTICE( [- no bus monitor support                                       (enable with --enable-busmonitor)] )
 fi
 if test "${enable_memorycontrol}" = "true"; then
   AC_MSG_NOTICE( [- memory allocation control enabled                            (--enable-memory)] )
 else
-  AC_MSG_NOTICE( [- memory allocation control disabled                           (--disable-memory)] )
+  AC_MSG_NOTICE( [- memory allocation control disabled                           (enable with --enable-memory)] )
 fi
 if test "$enable_phplib" = "true"; then
-  AC_MSG_NOTICE( [- php client library will be installed in $PHP_INSTALLDIR      (--enable-php)] )
+  AC_MSG_NOTICE( [- php client library (legacy) will be installed in $PHP_INSTALLDIR  (--enable-php)] )
 else
-  AC_MSG_NOTICE( [- php client library will not be installed                     (--disable-php)] )
+  AC_MSG_NOTICE( [- php client library (legacy) will not be installed            (enable with --enable-php)] )
+fi
+if test "$enable_clientonly" = "true"; then
+  AC_MSG_NOTICE( [- client samples not built                                     (--enable-clientonly)] )
+elif test "$enable_samples" = "true"; then
+  AC_MSG_NOTICE( [- client samples (eibread, eibcommand, eibstatus, ...) built   (disable with --disable-samples)] )
+else
+  AC_MSG_NOTICE( [- client samples not built                                     (--disable-samples)] )
 fi
 if test -z "$DOXYGEN"; then
-  AC_MSG_NOTICE( [- no documentation created for C client library                (--with-doxygen)] )
+  AC_MSG_NOTICE( [- no documentation created for C client library                (needs doxygen, --with-doxygen)] )
 else
   AC_MSG_NOTICE( [- c client library documentation will be created               (--with-doxygen)] )
 fi 
 if test -z "$PHPDOC"; then
-  AC_MSG_NOTICE( [- no documentation created for PHP client library              (--with-phpdoc)] )
+  AC_MSG_NOTICE( [- no documentation created for PHP client library              (needs phpDocumentor, --with-phpdoc)] )
 else
   AC_MSG_NOTICE( [- php client library documentation will be created             (--with-phpdoc)] )
 fi 

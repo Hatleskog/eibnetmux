@@ -4,16 +4,21 @@
 #
 
 AUTOMAKE_OPTIONS = foreign
-ACLOCAL_AMFLAGS = -I m4_macros
 
 MAINTAINERCLEANFILES    = Makefile.in aclocal.m4 configure config.h.in eibnetmux-*.*.tar.gz
+
+if BUILD_SAMPLES
+SAMPLEDIRS = client_samples
+else
+SAMPLEDIRS = 
+endif
 
 if MINIMAL_BUILD
 BUILDDIRS = 
 else
-BUILDDIRS = eibnetmux webmon
+BUILDDIRS = eibnetmux $(SAMPLEDIRS) webmon
 endif
 
 SUBDIRS = client_lib $(BUILDDIRS) doc
 
-EXTRA_DIST = Changelog INSTALL README ToDo README.md CHANGES.md COPYING docs contrib test
+EXTRA_DIST = Changelog INSTALL README.md CHANGES.md COPYING docs contrib test
