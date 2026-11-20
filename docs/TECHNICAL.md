@@ -182,10 +182,42 @@ Item numbers are referenced in CHANGES.md.
     * The owner is released after 6 s without traffic in either direction (`CLOCK_MONOTONIC`, ms).
     * The owner table grows as needed (16, 32, 64, ... entries); it never holds more than one entry per device.
     * Rejected and dropped connection-oriented frames are logged as warnings (level value 4, included in the
-      recommended `--log_level=60`): `Transport connection: connection N: T_Connect to D rejected with T_Disconnect - device busy with
+      recommended `--log_level=warning`, which is 60): `Transport connection: connection N: T_Connect to D rejected with T_Disconnect - device busy with
       connection M`, `... dropped - transport connection belongs to connection M`, `... to the tunnel address ...
       dropped`. At most 10 per 60 s; the next warning after that window is preceded by `N further
       rejected/dropped frames not logged in the last 60 s`.
+15. **Command line and security file (new in 2.0.12).**
+    * Named log levels (`config.c` `configParseLogLevel()`): `--log_level` and `--ring_level` accept a number
+      (decimal, the bitmask as before; trailing characters, negative values and values above `UINT_MAX` are
+      rejected) or names, case-insensitive, separated by `,` and ORed together. Ladder names add a level and
+      everything more severe: `fatal` 32, `critical` 48, `error` 56, `warning` 60, `info` 61, `verbose` 63,
+      `debug` 191, `trace` 4031 (debug plus the four trace categories). Single categories: `trace-client` 256,
+      `trace-server` 512, `trace-socket` 1024, `trace-eibd` 2048; `none` is 0. Bits 64 (user) and 4096 (memory)
+      have no name; no message uses them (`logMemory` is empty). An empty element or unknown name prints
+      `Invalid log level '...' for -l/--log_level` (or `-r/--ring_level`), the usage, and exits with status 255.
+      Filtering is unchanged (`logLevel & level`).
+    * `-h` / `--help` prints the usage to stdout and exits 0 (before, it was an unknown option: usage on stderr,
+      status 255). The usage text no longer lists the never implemented `-T`, gives the eibd server as TCP 6720
+      (it said `port=$$$`), and lists `-c` / `--maxsocketclients` (default 20), `-Q`, `-V` and the
+      `[ip][:port]` syntax. Short options take their optional argument without `=` (`-s:3672`); `-s=...` is read
+      as an address and rejected.
+    * `-A` / `--address`: the `inet_aton()` result was tested the wrong way round, so a valid address was
+      rejected; and on Linux `network_getsourceaddress()` (rtnetlink) ignored `config.ip` anyway. Now an invalid
+      address is an error, and a valid one is used as the source address in all KNXnet/IP HPAIs (CONNECT_REQUEST
+      to the interface and CONNECT_RESPONSE to clients).
+    * Security file parser (`configSecurityRead()`): the log messages for an invalid type, address and mask had
+      their arguments swapped (`%d` for the text and `%s` for the line number), and a rule without a mask passed
+      NULL to `inet_pton()`. Each of these crashed eibnetmux (SIGSEGV), also for a CIDR mask such as `/24` and for
+      `maxauth: allow`. Now a rule without a mask matches the single address; an invalid line is logged and makes
+      the whole file invalid (start-up fails, a `SIGUSR1` reload keeps the current rules; before, some errors
+      returned without closing the file); `maxauth` also accepts `allow` (as well as `all`); lines in
+      `[users]`, `[authorisations]` and `[dhm]` get `Section [...] is not supported (client authentication was
+      removed in 2.0.4) - line N ignored`.
+    * Unchanged, but now documented (README, `eibnetmux_security(5)`): an address that matches no rule in
+      `[eibnetip]` can connect and receives the bus traffic, but its tunnelling requests are refused with
+      E_NOT_AUTHORIZED (`defaultAuthEIBnet` is deny once the section has a rule); in `[eibd]` it is accepted with
+      deny rights; in `[clients]` it is accepted (`defaultAuthClient` is never checked). The Unix socket is not
+      checked. `SIGHUP` is not handled and terminates eibnetmux; `SIGUSR1` reloads the security file.
 
 ## openHAB KNX binding pointing to eibnetmux
 openHAB on the same host (`things/knx.things`). Only the bridge changes; the KNX device things and items stay the same:
@@ -265,6 +297,12 @@ Limits of eibnetmux's EIBnet/IP server. These are inherited from 2.0.3:
   `test/owner_check.py ... --ga M/MI/S [--reads N]` also measures forwarder latency (section (e)).
 * `test/proto_check.py <port>` checks how KNXnet/IP sequence counters are handled: a repeated frame, an
   out-of-sequence frame, and CONNECTIONSTATE afterwards.
+* 2.0.12: `test/options_check.sh <eibnetmux>` checks the command line with `-Q` (log level names, numbers and
+  errors, `-h`, `-V`, `-A`); `test/security_check.sh <eibnetmux> [dir]` runs `sec_check.py` (KNXnet/IP clients
+  from several loopback source addresses: CONNECT, group write, group read, T_Connect, which frames reach the
+  fake gateway, who receives a group write) and `tcp_check.py` against a security file, then reloads it with
+  `SIGUSR1`, once with a valid and once with an invalid change; `test/address_check.sh <eibnetmux> [-A ip]`
+  shows the address in the HPAIs; `test/sighup_check.sh <eibnetmux>` shows what `SIGHUP` does.
 * `test/stress_test.sh <bindir> [seconds] [workers]` (bindir with eibnetmux, eibread and eibcommand) runs parallel eibread/eibcommand workers and two bus
   monitors. It also kills monitor clients with `kill -9` to exercise the disconnect paths. It reports failures,
   the thread count, sanitizer output and whether shutdown was clean.

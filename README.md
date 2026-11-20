@@ -41,6 +41,9 @@ details.
   another client is connected to is rejected at once. Owners are released after 6 s idle, the owner table has no
   fixed size, and rejected frames are logged as rate-limited warnings.
 - **2.0.11:** strict KNXnet/IP tunnelling handling is always on. The option `-X` / `--strict_eibnet` was removed.
+- **2.0.12:** named log levels (`--log_level=warning`; numbers still work), `-h` / `--help`, a working `-A`,
+  corrected help text and man pages, and a security file parser that no longer crashes on a missing or invalid
+  mask, address or type.
 
 ## Building
 
@@ -65,48 +68,96 @@ The fork has been built and run on Debian 12 and 13 (x86_64; arm64 under emulati
 ## Running
 
 ```bash
-eibnetmux -s -t --log_level=60 --log_dest=stderr 192.168.1.10
+eibnetmux -s -t --log_level=warning --log_dest=stderr 192.168.1.10
 ```
 
 `192.168.1.10` is the address of the KNX IP interface (optionally `host:port`; the default port is 3671).
 `-s` starts the KNXnet/IP server on UDP 3671 and `-t` the TCP server on port 4390. Both listen on all
 interfaces unless an address is given, for example `--eib_server=192.168.1.20:3671` or
-`--tcp_server=127.0.0.1:4390` (optional arguments must be attached with `=`). `--log_level=60` logs warnings,
-errors, critical and fatal messages (see [Logging](#logging)). `eibnetmux -h` lists all options; see also
-`man eibnetmux`.
+`--tcp_server=127.0.0.1:4390`. `--log_level=warning` logs warnings, errors, critical and fatal messages (see
+[Logging](#logging)). `eibnetmux -h` lists all options; see also `man eibnetmux`.
+
+### Command-line options
+
+```
+eibnetmux [options] hostname[:port]
+```
+
+`hostname[:port]` (the KNX IP interface) is required. All servers are off unless switched on. The optional
+arguments of `-s`, `-t`, `-u` and `-e` must be attached: with `=` to the long option
+(`--eib_server=192.168.1.20:3671`, `--eib_server=:3672` to change only the port) and directly, without `=`, to
+the short option (`-s192.168.1.20`, `-s:3672`). With a space in between, the value is not taken as the argument.
+A value without `:` is an address, so `--eib_server=3672` does not change the port.
+
+| Option | Argument | Default | Meaning |
+|---|---|---|---|
+| `-s`, `--eib_server` | `[=[ip][:port]]` | off; `0.0.0.0:3671` | KNXnet/IP tunnelling server (ETS, openHAB/Calimero, other KNXnet/IP clients) |
+| `-t`, `--tcp_server` | `[=[ip][:port]]` | off; `0.0.0.0:4390` | eibnetmux TCP server (`libeibnetmux`, PHP client, `eibread`/`eibcommand`) |
+| `-u`, `--unix_server` | `[=path]` | off; `/tmp/eibnetmux` | the same protocol on a Unix socket |
+| `-e`, `--eibd_server` | `[=[ip][:port]]` | off; `0.0.0.0:6720` | eibd-compatible TCP server, see [EIBD server](#eibd-server) |
+| `-c`, `--maxsocketclients` | `=number` | 20 | maximum number of TCP + Unix socket clients |
+| `-l`, `--log_level` | `=level` | nothing | what is logged, see [Logging](#logging) |
+| `-L`, `--log_dest` | `=destination` | `file:/var/log/eibnetmux.log` | `stderr`, `file:path`, `syslog:facility` or `udp:host:port` |
+| `-r`, `--ring_level` | `=level` | 128 (debug) | levels kept in the in-memory ring buffer (same syntax as `--log_level`) |
+| `-R`, `--ring_size` | `=kilobytes` | 32 | size of the ring buffer |
+| `-d`, `--daemon` | | off | run in the background; not with systemd (the unit in `contrib/` runs in the foreground) |
+| `-p`, `--pidfile` | `=file` | none | write the process id (after `-d`, before `-i`/`-g` take effect) |
+| `-i`, `--user` | `=name\|uid` | unchanged | switch to this user after start-up |
+| `-g`, `--group` | `=name\|gid` | unchanged | switch to this group (before the user) |
+| `-S`, `--security` | `=file` | none | security file, see [Security file](#security-file) |
+| `-A`, `--address` | `=ip` | from the routing table | own IPv4 address put into the KNXnet/IP packets (tunnel to the interface and replies to clients), for hosts with several addresses |
+| `-Q`, `--dump` | | | print the parsed configuration (including the security rules) and exit |
+| `-V`, `--version` | | | print the version and exit; this fork prints `(no authentication support)` |
+| `-h`, `--help` | | | print the usage and exit with status 0 |
+
+Syslog facilities: `user`, `mail`, `daemon`, `auth`, `lpr`, `news`, `uucp`, `cron`, `authpriv`, `ftp`. An unknown
+option, a missing `hostname`, an invalid log level or an invalid `-A` address prints a message and the usage and
+exits with status 255. There is no general configuration file; the only file is the security file (`-S`).
 
 ### Logging
 
-`-l` / `--log_level=N` sets what is logged, and `-L` / `--log_dest=...` sets where it goes. The level is a
-**bitmask**: add up the values of the levels you want. Each value enables exactly one level, not "this level and
-everything more severe". `--log_level=4` logs warnings only, but no errors, critical or fatal messages. The
-default is 0 (nothing).
+`-l` / `--log_level` sets what is logged, and `-L` / `--log_dest` sets where it goes. A level name means that
+level and everything more severe:
 
-| Value | Level |
-|---:|---|
-| 1 | info (for example client connections) |
-| 2 | verbose |
-| 4 | warning |
-| 8 | error |
-| 16 | critical |
-| 32 | fatal |
-| 64 | user |
-| 128 | debug |
-| 256 | trace EIBnet/IP client (tunnel to the KNX interface) |
-| 512 | trace EIBnet/IP server |
-| 1024 | trace socket server |
-| 2048 | trace EIBD server |
-| 4096 | memory (only when built with `--enable-memory`) |
+| Name | Adds bit | Equivalent mask |
+|---|---|---:|
+| `fatal` | 32 fatal | 32 |
+| `critical` | 16 critical | 48 |
+| `error` | 8 error | 56 |
+| `warning` | 4 warning | 60 |
+| `info` | 1 info (for example clients connecting) | 61 |
+| `verbose` | 2 verbose | 63 |
+| `debug` | 128 debug | 191 |
+| `trace` | 256 + 512 + 1024 + 2048, all four trace categories | 4031 |
 
-Useful values:
-- `60` = 4 + 8 + 16 + 32: warnings and everything more severe. Recommended for normal operation.
-- `61` = 60 + 1: also info messages, such as clients connecting and disconnecting.
-- `767` = 1 to 128 + 512: debugging, including the EIBnet/IP server trace. This is very verbose.
+Single trace categories, to add to a level: `trace-client` (256, the tunnel to the KNX interface),
+`trace-server` (512, the KNXnet/IP server), `trace-socket` (1024, the TCP/Unix socket server) and `trace-eibd`
+(2048, the EIBD server). `none` logs nothing; this is the default. Names are case-insensitive, and several values
+can be combined with `,`.
+
+Examples:
+
+```bash
+--log_level=warning                  # recommended for normal operation (= 60)
+--log_level=info                     # also clients connecting and disconnecting (= 61)
+--log_level=warning,trace-server     # warnings plus the KNXnet/IP server trace (= 572)
+--log_level=debug,trace-client       # debugging the tunnel to the interface (= 447)
+--log_level=60                       # numbers still work: 60 is the same as warning
+```
+
+Numbers are a bitmask, kept for compatibility with older versions and scripts: each bit enables exactly one
+level (1 info, 2 verbose, 4 warning, 8 error, 16 critical, 32 fatal, 128 debug, 256/512/1024/2048 trace), so
+`--log_level=4` logs warnings but no errors. Names and numbers can be mixed (`warning,256`). Bits 64 ("user") and
+4096 ("memory") have no name: no message uses them in this fork. An unknown name is an error: eibnetmux prints
+`Invalid log level '...'` with the usage and exits with status 255.
 
 Destinations: `--log_dest=stderr` (for example the systemd journal), `--log_dest=syslog:daemon`,
 `--log_dest=file:/var/log/eibnetmux.log` or `--log_dest=udp:host:port`. The default is
-`file:/var/log/eibnetmux.log`. `--ring_level` and `--ring_size` control an in-memory ring buffer (debug messages
-by default) that is written to the log on `SIGUSR2` and at shutdown.
+`file:/var/log/eibnetmux.log`. `--ring_level` (default 128, debug) and `--ring_size` control an in-memory ring
+buffer that is written to the log on `SIGUSR2` and at shutdown.
+
+Level names need eibnetmux 2.0.12 or later. Older versions read `--log_level=warning` as 0 and log nothing; use
+`--log_level=60` with them.
 
 ### systemd
 
@@ -122,14 +173,135 @@ journalctl -u eibnetmux -f
 
 When logging to a file instead, `contrib/eibnetmux.logrotate` can be installed as `/etc/logrotate.d/eibnetmux`.
 
-When upgrading from 2.0.4–2.0.10: remove `-X` / `--strict_eibnet` from the unit first. 2.0.11 treats it as an
-unknown option and exits.
+When upgrading from 2.0.4–2.0.10: remove `-X` / `--strict_eibnet` from the unit first. 2.0.11 and later treat
+it as an unknown option and exit. The unit uses `--log_level=warning`, which needs 2.0.12 or later; with an older
+binary use `--log_level=60` (an older version reads the name as 0 and logs nothing).
+
+To use a security file, add `--security=/etc/eibnetmux/security.conf` to `ExecStart`. Reload it with
+`sudo systemctl kill -s USR1 eibnetmux`.
+
+### Security file
+
+`-S` / `--security=file` restricts which client addresses may use eibnetmux. **Without it, anyone who can reach
+a listening server has full access**, including programming KNX devices through UDP 3671 and the management
+commands of the TCP/Unix protocol. Bind the servers to specific addresses as well where possible.
+
+```
+# /etc/eibnetmux/security.conf - example
+# 192.168.1.0/24 is the home network, 192.168.1.20 the PC running ETS, 192.168.1.30 a visualisation
+
+[eibnetip]                          # KNXnet/IP tunnelling clients (-s)
+allow: 192.168.1.20 / 255.255.255.255      # ETS: everything, including programming devices
+read:  192.168.1.30 / 255.255.255.255      # may read group addresses, not write them
+write: 192.168.1.0  / 255.255.255.0        # rest of the LAN: group read and write, no device access
+deny:  0.0.0.0 / 0.0.0.0                   # everyone else: dropped
+
+[clients]                           # eibnetmux TCP protocol (-t): allow or deny only
+allow: 127.0.0.1 / 255.255.255.255
+deny:  0.0.0.0 / 0.0.0.0
+
+[eibd]                              # eibd-compatible server (-e)
+allow: 127.0.0.1 / 255.255.255.255
+deny:  0.0.0.0 / 0.0.0.0
+```
+
+```bash
+eibnetmux -s -t --log_level=warning --log_dest=stderr --security=/etc/eibnetmux/security.conf 192.168.1.10
+eibnetmux -Q --log_dest=stderr --security=/etc/eibnetmux/security.conf 192.168.1.10   # check the file
+```
+
+Rules have the form `type: address / mask`, IPv4 only. `#` starts a comment and spaces are ignored. The mask is
+a dotted mask (`255.255.255.0`); CIDR notation (`/24`) is not accepted. Without a mask, a rule matches that single
+address. Rules are checked in order and **the first matching rule wins**, so put specific addresses before
+networks.
+
+| Type | `[eibnetip]` (KNXnet/IP) and `[eibd]` | `[clients]` (TCP) |
+|---|---|---|
+| `allow` | everything, including point-to-point frames to devices (ETS programming) | accepted, full access |
+| `write` | group read and group write; frames to individual addresses are refused | – |
+| `read` | group reads (and read responses); group writes and individual frames are refused | – |
+| `deny` | KNXnet/IP: the request is dropped (no CONNECT_RESPONSE); eibd: the connection is closed | the connection is closed |
+
+`maxauth: allow|write|read|deny` (`all` is the same as `allow`) in `[eibnetip]` or `[eibd]` caps every client of
+that server; `maxauth: write` stops even `allow` clients from programming devices.
+
+A KNXnet/IP client that is refused a frame gets the TUNNELLING_ACK status 0x05 (E_NOT_AUTHORIZED), and the
+frame does not reach the bus. `read` and `write` limit what a client sends; clients still receive all bus
+traffic. Device management connections (the ETS connection test) are not checked.
+
+**End every section with `deny: 0.0.0.0 / 0.0.0.0`.** An address that matches no rule is not dropped:
+- in `[eibnetip]` it can still connect and receives all bus traffic, but every frame it sends is refused with
+  0x05 (as if `deny` only applied to sending);
+- in `[eibd]` it is accepted with deny rights;
+- in `[clients]` it gets full access (the default for unmatched TCP clients is not enforced).
+
+A section that is missing or empty allows everyone. The `[clients]` rules apply to the TCP server only; the Unix
+socket (`-u`) is not checked, so protect it with file permissions or do not enable it. Every accepted TCP or Unix
+socket client can also use the management commands (change the log level, close connections, change the
+KNXnet/IP `maxauth` level).
+
+An invalid line (unknown type, invalid address or mask) makes the whole file invalid: at start-up eibnetmux logs
+the line and exits; on reload it keeps the current rules (`Error in new security definitions - keeping current
+set`). The file is re-read on `SIGUSR1` (`systemctl kill -s USR1 eibnetmux`), not on `SIGHUP`, which stops
+eibnetmux. Lines in the old `[users]`, `[authorisations]` and `[dhm]` sections are ignored with a warning; see
+[Removed compared to the original](#removed-compared-to-the-original).
+
+### Signals
+
+| Signal | Effect |
+|---|---|
+| `SIGINT`, `SIGTERM` | clean shutdown: the tunnel to the KNX interface is disconnected (the systemd unit uses `SIGINT`) |
+| `SIGUSR1` | re-read the security file (`-S`) |
+| `SIGUSR2` | write the debug ring buffer to the log; also writes a thread state dump `pth_state.dmp` to the current directory (`/` under systemd) |
+| `SIGHUP` | not handled: eibnetmux terminates (exit status 129). It does **not** reload the security file. |
+
+### EIBD server
+
+`-e` / `--eibd_server` (TCP port 6720 by default) speaks a subset of the eibd/knxd client protocol, so that some
+eibd clients can use eibnetmux directly. Supported: `EIB_OPEN_GROUPCON` with `EIB_GROUP_PACKET`,
+`EIB_OPEN_T_GROUP` and `EIB_OPEN_T_BROADCAST` with `EIB_APDU_PACKET`, `EIB_OPEN_VBUSMONITOR` and
+`EIB_RESET_CONNECTION`. The (non-virtual) bus monitor, device management and cache requests are answered with
+`EIB_PROCESSING_ERROR`, all other requests (for example `EIB_OPEN_T_CONNECTION`) with `EIB_INVALID_REQUEST`.
+Access is controlled by the `[eibd]` section of the security file. In this fork only connection handling and the
+`[eibd]` rules have been tested; for full knxd client compatibility, use knxd.
+
+### Loopback
+
+When the `hostname` is eibnetmux's own KNXnet/IP server (for example
+`eibnetmux --eib_server=127.0.0.1:3671 127.0.0.1:3671`, no KNX interface), eibnetmux connects to itself and logs
+`Tunnelling connection established, looping back to myself`. In this fork (2.0.11 behaves the same) the
+KNXnet/IP clients' frames are then acknowledged with status 0x27 (E_KNX_CONNECTION), so loopback mode is not
+useful as a test setup. The test suite uses `test/fake_knx_gateway.py`, a simulated KNX IP interface, instead.
 
 ### Clients
 
 - **ETS:** add a KNXnet/IP tunnelling interface with the eibnetmux host's address and port 3671. NAT mode works.
 - **openHAB:** a KNX bridge of `type="TUNNEL"` with `ipAddress` set to the eibnetmux host (for example
   `127.0.0.1` on the same host) and `portNumber=3671`. See [docs/TECHNICAL.md](docs/TECHNICAL.md) for an example.
+
+## Removed compared to the original
+
+Compared to eibnetmux 2.0.3 as released on SourceForge, this fork does not have:
+
+- **Client authentication.** In 2.0.3, socket clients could log in with a user name and password
+  (`[users]` and `[authorisations]` in the security file, Diffie-Hellman key exchange with the prime from
+  `[dhm]`), and the helper programs `eibnetmux_hash` (password hashes) and `eibnetmux_dhm` (prime generation)
+  were built. All of this was only compiled in when PolarSSL was found, and it needs the old PolarSSL API.
+  PolarSSL was renamed Mbed TLS in 2015 with an incompatible API and is not packaged by current Debian
+  releases, so since 2.0.4 eibnetmux is always built without authentication (`eibnetmux -V` prints
+  `(no authentication support)`). The sources (`hasher.c`, `dhm_genprime.c`, the code under
+  `WITH_AUTHENTICATION`) and the man pages `eibnetmux_hash(1)` and `eibnetmux_dhm(1)` are still in the
+  repository, but nothing of it is built or installed. Lines in `[users]`, `[authorisations]` and `[dhm]` are
+  ignored with a warning. On the client side, `enmx_auth()` in the C library returns -1 with error
+  `ENMX_E_AUTH_UNSUPPORTED` without contacting the server. `authenticate()` in the PHP client still sends the user
+  name and password in clear text; eibnetmux answers "unknown command" and the function returns -1, but the
+  connection is then out of step, so do not call it. Use the security file's address rules instead.
+- **GNU Pth and zLogger** as dependencies: replaced by POSIX threads (with a compatibility layer) and a built-in
+  logger in 2.0.4. The C client library's `enmx_pth_*` functions are kept for compatibility.
+- **`-X` / `--strict_eibnet`** (added in 2.0.4): removed in 2.0.11, strict KNXnet/IP handling is always on.
+- **`-T` / test mode:** the 2.0.3 help text listed `-T`, but the option was never implemented (it was not in the
+  option parser). It is no longer listed. Loopback detection is automatic, see [Loopback](#loopback).
+- Log bits 64 (user) and 4096 (memory) are still accepted as numbers but no message uses them.
 
 ## Known limits
 
@@ -146,8 +318,12 @@ unknown option and exits.
   remote configuration, KNXnet/IP Secure and Tunnelling v2 (TCP) are not supported.
 - A device management connection to eibnetmux answers a fixed set of read-only properties. eibnetmux's own
   settings, such as the tunnel address, cannot be changed from ETS.
-- Client authentication (it needed PolarSSL) is not available; use `--security=file` and bind the servers to
-  specific addresses. With the default settings, anyone who can reach UDP 3671 can program KNX devices.
+- Client authentication is not available (see
+  [Removed compared to the original](#removed-compared-to-the-original)); use `--security=file` and bind the
+  servers to specific addresses. With the default settings, anyone who can
+  reach UDP 3671 can program KNX devices.
+- Security file: addresses that match no rule are not dropped (see [Security file](#security-file)); end each
+  section with `deny: 0.0.0.0 / 0.0.0.0`. The Unix socket is not checked.
 - While ETS programs devices, other clients doing their own device management (for example openHAB device
   things with `fetch=true`) can interfere. Pause them during larger downloads.
 
@@ -166,6 +342,19 @@ test/run_lat.sh eibnetmux/eibnetmux 4 1000
 
 `test/run_test.sh` and `test/stress_test.sh` also need `eibread` and `eibcommand` from the client samples.
 See [docs/TECHNICAL.md](docs/TECHNICAL.md#test-harness-loopback-only-it-never-touches-a-knx-installation).
+
+Option and security checks (2.0.12):
+
+```bash
+test/options_check.sh eibnetmux/eibnetmux          # log level names and numbers, -h, -V, -A, invalid values
+test/security_check.sh eibnetmux/eibnetmux         # -S: allow/write/read/deny, first match, unmatched addresses,
+                                                   # [clients]/[eibd], SIGUSR1 reload, invalid file on reload
+test/address_check.sh eibnetmux/eibnetmux -A 127.0.0.2   # own address in the KNXnet/IP packets
+test/sighup_check.sh eibnetmux/eibnetmux           # SIGHUP terminates eibnetmux
+```
+
+`security_check.sh` uses the loopback addresses 127.0.0.10–15 and 127.0.1.5 as client addresses (Linux routes
+all of 127.0.0.0/8 to the loopback interface).
 
 ## Licence
 

@@ -4,6 +4,27 @@ This fork starts from eibnetmux 2.0.3 (Urs Zurbuchen, 2009). Item numbers such a
 [docs/TECHNICAL.md](docs/TECHNICAL.md), which describes each change in detail. The upstream history before 2.0.4
 is in `Changelog`.
 
+## 2.0.12
+- Named log levels (item 15): `--log_level` and `--ring_level` accept `fatal`, `critical`, `error`, `warning`,
+  `info`, `verbose`, `debug` and `trace` (that level and everything more severe), the single trace categories
+  `trace-client`, `trace-server`, `trace-socket` and `trace-eibd`, and `none`. Names are case-insensitive and can
+  be combined with `,` (`--log_level=warning,trace-server`). Numbers work as before (`60` = `warning`). An unknown
+  name prints an error and the usage and exits with status 255.
+- `-h` / `--help` prints the usage and exits 0.
+- `-A` / `--address` works: valid addresses were rejected, and on Linux the option had no effect. The address is
+  now used in all KNXnet/IP packets; an invalid address is an error.
+- Usage text and man pages corrected: `-T` removed (it never existed), `-e` is TCP port 6720, `-c` /
+  `--maxsocketclients` (default 20), `-Q` and `-V` documented, how optional arguments are attached, the log level
+  names, a SIGNALS section; `eibnetmux_security(5)` rewritten.
+- Security file (`-S`, item 15): a rule with a missing or invalid mask (including CIDR such as `/24`), address or
+  type, and `maxauth: allow`, crashed eibnetmux. Now a rule without a mask matches the single address, an invalid
+  line makes the whole file invalid (start-up fails; a `SIGUSR1` reload keeps the current rules), `maxauth` accepts
+  `allow`, and lines in the removed `[users]`, `[authorisations]` and `[dhm]` sections get a clear warning.
+- `contrib/eibnetmux.service` uses `--log_level=warning`. **Upgrade note:** versions before 2.0.12 read a level
+  name as 0 and log nothing, so keep `--log_level=60` until the new binary is installed.
+- New tests: `test/options_check.sh`, `test/security_check.sh` (with `sec_check.py` and `tcp_check.py`),
+  `test/address_check.sh`, `test/sighup_check.sh`.
+
 ## 2.0.11
 - Strict KNXnet/IP handling is now the only behaviour. The option `-X` / `--strict_eibnet`, the
   `strict_eibnet` configuration field and the 2.0.3 code paths are removed (item 7):
