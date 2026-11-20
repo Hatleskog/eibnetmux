@@ -1,8 +1,62 @@
 # Changes
 
-This fork starts from eibnetmux 2.0.3 (Urs Zurbuchen, 2009). Item numbers such as "(item 13)" refer to
-[docs/TECHNICAL.md](docs/TECHNICAL.md), which describes each change in detail. The upstream history before 2.0.4
-is in `Changelog`.
+This fork starts from eibnetmux 2.0.3 (Urs Zurbuchen; copyright 2006-2009, released on SourceForge in 2012).
+Item numbers such as "(item 13)" refer to [docs/TECHNICAL.md](docs/TECHNICAL.md), which describes each change
+in detail. The upstream history before 2.0.4 is in `Changelog` (up to 1.9.11), `client_lib/Changelog` and
+`webmon/Changelog`; the client samples' history is in `client_samples/Changelog`.
+
+## 2.0.13
+- `-i` / `--user` and `-g` / `--group` (item 16): an unknown user or group name is an error. eibnetmux prints
+  `Unknown user 'name' for -i/--user` (or `Unknown group ...`) and the usage and exits with status 255 while
+  parsing the command line, before any server port is opened. Before, the name was silently ignored and
+  eibnetmux kept running as root. A value that is neither a known name nor a plain number (for example `12abc`,
+  which used to be read as 12) is also an error. Numeric ids work as before. Without `-i` / `-g` nothing
+  changes: eibnetmux keeps the user and group it was started with (root under the systemd unit).
+- Client samples (item 16): the command-line clients `eibread`, `eibcommand`, `eibmultiread`, `eibtrace`,
+  `eibstatus`, `readmemory`, `writememory` and `resetdevice` (eibnetmuxclientsamples 1.7.1 by Urs Zurbuchen,
+  with the build fixes of the unofficial 1.7.2) are now in `client_samples/`. They are built with eibnetmux
+  against the in-tree `libeibnetmux` and installed to `$(bindir)`; `./configure --disable-samples` leaves
+  them out. `pth_search.c` (GNU Pth only, never built) is not included.
+- Build (item 16): `--enable-php` installs `eibnetmux.php` to `--with-php-dir=DIR` (default `DATADIR/php`) and
+  honours `DESTDIR`; before, the directory was found by grepping PHP's include path for `php5`, which comes out
+  empty on any current PHP, so the file was installed as `$(prefix)/eibnetmux.php`. `--enable-php` without PHP in
+  `PATH` now warns instead of being ignored. `libeibnetmux.pc` uses the configured `libdir` and `includedir`
+  (before, always `$(prefix)/lib`, wrong with `--libdir`, for example on multiarch). Removed: the dead
+  PolarSSL block and `--disable-authentication` from configure, `m4_macros/polarssl.m4`, `@LIBPOLARSSL@`, `-O0`
+  in the daemon's compiler flags (overridden by `-O2` anyway), and the doxygen run now uses
+  `--with-doxygen=FILE` and works in out-of-tree builds.
+- `enmx_mgmt_getaccessblock()` and `enmx_mgmt_setaccessblock()` are declared in `<eibnetmux/enmx_lib.h>` (the
+  library exported them, but the header did not declare them). The library's interface is unchanged
+  (`libeibnetmux.so.2.0.0`, the two fixes below change behaviour only).
+- `enmx_errormessage()`: a missing comma in the message table (since 2.0.3 upstream) joined the texts for
+  `ENMX_E_RESOURCE` (-19) and `ENMX_E_NO_CONNECTION` (-20), so every code from -19 on got the text of the next
+  code and -26 (`ENMX_E_L7_MASK`) read past the end of the table. Fixed; the bound now follows the table size.
+  `eibstatus` ends that error message with a newline.
+- Client library: when eibnetmux refuses a TCP client (a `[clients]` rule in the security file), the program
+  was killed by `SIGPIPE` (exit status 141, no message) in `enmx_open()` / `enmx_close()`. The library now sends
+  with `MSG_NOSIGNAL`, so `enmx_open()` returns `ENMX_E_REGISTER_CLIENT` and the samples print
+  `Connect to eibnetmux failed: Unable to register client identifier`. `enmx_close()` also no longer loops
+  forever when the connection is already gone and `SIGPIPE` is ignored.
+- Deleted: the old plain-text `README` (replaced by README.md), the empty `ToDo` and `eibnetmux/BUGS`, the
+  stale `eibnetmux/TODO` and `client_lib/TODO`, the authentication helpers `hasher.c` and `dhm_genprime.c`
+  and their man pages `eibnetmux_hash(1)` and `eibnetmux_dhm(1)` (never built since 2.0.4). `Changelog` now
+  points to this file for 2.0.4 and later.
+- Documentation: `INSTALL` rewritten (requirements, tarball and git builds, every configure option, the PHP
+  library as legacy). README.md: the security example lets openHAB on the same host in (`[eibnetip]` rule for
+  127.0.0.1; before, a local openHAB was dropped once that section had rules), tunnel connect/disconnect listed
+  among the `admin` commands, `eibstatus` instead of `eibnetmux_status`, the ring buffer is written at shutdown
+  only with `--enable-memory`, the client libraries use TCP only, client samples, PHP library and webmon
+  sections. Man pages: `eibnetmux(1)` (`-i`/`-g`, ring buffer, `SIGUSR2` writes `pth_state.dmp`, the EIBD list
+  with `EIB_RESET_CONNECTION`, FILES, SEE ALSO), `eibnetmux_security(5)` (EXAMPLE), and the library pages: include
+  `<eibnetmux/enmx_lib.h>`, no GNU Pth, `enmx_auth(3)` says it is not supported, the management pages are written
+  (`ENMX_E_UNAUTHORISED` without `admin`, access block values 0-3), `ENMX_E_` error names, the broken
+  `enmx_getgroup(3)` link fixed, new `enmx_mgmt_close_session(3)`. TECHNICAL.md, the PHP `authenticate()`
+  comment ("not supported, do not call") and the doxygen main page corrected.
+- webmon (`webmon/`) is marked unmaintained, with a README and a security warning: it can disconnect eibnetmux
+  from the KNX bus, so it needs `-S` with an `admin` rule for the web server only. Its code is unchanged.
+- `contrib/eibnetmux.logrotate`: the `create` line (ignored together with `copytruncate`) is removed.
+- Tests: `test/options_check.sh` checks `-i` / `-g` (names, numbers, unknown names, start-up stops before the
+  servers).
 
 ## 2.0.12
 - Named log levels (item 15): `--log_level` and `--ring_level` accept `fatal`, `critical`, `error`, `warning`,
@@ -38,7 +92,7 @@ is in `Changelog`.
   `allow` clients get `E_UNAUTHORISED` (`ENMX_E_UNAUTHORISED` in the C library) and stay connected. Before,
   every accepted client could use them. Without `-S` or with an empty `[clients]` nothing changes. Checked per
   command, so a reload applies at once. **Upgrade note:** add `admin: <address>` for hosts that run
-  `eibnetmux_status` or change the log level.
+  `eibstatus` or change the log level.
 - eibd connections get the new rights on reload (for example `write` -> `read`, logged as `rights changed`);
   before, they kept their rights until they reconnected.
 - `maxauth: deny` refuses every client of that server like `deny` (KNXnet/IP: no CONNECT_RESPONSE; eibd: the
