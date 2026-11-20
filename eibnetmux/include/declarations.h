@@ -82,18 +82,18 @@ extern void     *EIBnetClient( void *arg );
 extern int      EIBnetClientGetConnectionById( uint8_t channelid );
 
 // eibnetip.c
-extern int      eibGetUsedIds( void *system, uint32_t **array, int entries );
+extern int      eibIdInUse( uint32_t id );
 extern int      eibNetCloseConnection( uint32_t connectionid );
 extern unsigned char *eibNetModifyRequest( void *, unsigned char *buf, uint16_t len, uint8_t type );
 
 // socketserver.c
 extern void     *SocketTCP( void *arg );
 extern void     *SocketUnix( void *arg );
-extern int      socketGetUsedIds( void *system, uint32_t **array, int entries );
+extern int      socketIdInUse( uint32_t id );
 extern void     SocketSecurityReload( void );
 
 // eibdserver.c
-extern int      eibdGetUsedIds( void *system, uint32_t **array, int entries );
+extern int      eibdIdInUse( uint32_t id );
 extern char     *eibdServerStatus( void );
 extern void     *EIBDListener( void *arg );
 extern void     EIBDSecurityReload( void );

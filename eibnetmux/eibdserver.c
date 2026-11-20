@@ -267,20 +267,21 @@ void EIBDSecurityReload( void )
 
 
 /**
- * Return list of all allocated connection ids
+ * Is a connection id in use by an eibd client? (used by getConnectionId() after a roll-over)
  **/
-int eibdGetUsedIds( void *system, uint32_t **array, int entries )
+int eibdIdInUse( uint32_t id )
 {
     int     loop;
     
-    array = reallocMemory( system, array, (entries + config.eibdclients) * sizeof( uint32_t ));
-    memset( &array[entries], '\0', config.eibdclients * sizeof( uint32_t ));
+    if( eibdcon == NULL ) {
+        return( FALSE );
+    }
     for( loop = 0; loop < config.eibdclients; loop++ ) {
-        if( eibdcon[loop].socket != 0 ) {
-            *array[entries++] = eibdcon[loop].connectionid;
+        if( eibdcon[loop].socket != 0 && eibdcon[loop].connectionid == id ) {
+            return( TRUE );
         }
     }
-    return( entries );
+    return( FALSE );
 }
 
 

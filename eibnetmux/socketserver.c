@@ -204,7 +204,6 @@ static int      checkAuthorisation( int socketid, int requestedAuthorisation );
 static int      returnResult( int socketid, uint8_t status, uint16_t code );
 static void     serverShutdown( void );
 static char     *SocketServerStatus( void );
-// static int      socketGetUsedIds( uint8_t system, uint32_t **array, uint32_t threshold );
 
 
 /*
@@ -342,24 +341,21 @@ void SocketSecurityReload( void )
 
 
 /**
- * Return list of all allocated connection ids
+ * Is a connection id in use by a socket client? (used by getConnectionId() after a roll-over)
  **/
-int socketGetUsedIds( void *system, uint32_t **array, int entries )
+int socketIdInUse( uint32_t id )
 {
     int     loop;
     
     if( socketcon == NULL ) {
-        return( 0 );
+        return( FALSE );
     }
-    
-    array = reallocMemory( system, array, (entries + config.socketclients) * sizeof( uint32_t ));
-    memset( &array[entries], '\0', config.socketclients * sizeof( uint32_t ));
     for( loop = 0; loop < config.socketclients; loop++ ) {
-        if( socketcon[loop].socket != 0 ) {
-            *array[entries++] = socketcon[loop].connectionid;
+        if( socketcon[loop].socket != 0 && socketcon[loop].connectionid == id ) {
+            return( TRUE );
         }
     }
-    return( entries );
+    return( FALSE );
 }
 
 

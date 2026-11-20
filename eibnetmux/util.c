@@ -362,30 +362,6 @@ int fromHex( unsigned char c, unsigned char *r )
 }
 
 
-/*!
- * \brief Sort two numbers
- * 
- * \param       p_one                   pointer to number 1
- * \param       p_two                   pointer to number 2
- * 
- * \return                              >0: 1>2, 0: 1=2, <0: 1<2
- */
-static int _numsort( const void *one, const void *two )
-{
-    uint32_t    *p_one;
-    uint32_t    *p_two;
-    
-    p_one = (uint32_t *)one;
-    p_two = (uint32_t *)two;
-    
-    if( *p_one < *p_two ) {
-        return( -1 );
-    } else if( *p_one == *p_two ) {
-        return( 0 );
-    }
-    return( 1 );
-}
-
 
 /*!
  * \brief Return next available connection id
@@ -395,7 +371,6 @@ static int _numsort( const void *one, const void *two )
  * and are assigned consecutively.
  * If all possible ids have been used, roll-over and re-start from 1, making sure not to
  * assign the same id twice.
- * The algorithm tries to be as fast as possible and to minimize the checks for conflicts, etc.
  * 
  * Note: 0 is not used as connection id (reserved to indicate no active connection)
  * 
@@ -405,66 +380,16 @@ static int _numsort( const void *one, const void *two )
  */
 uint32_t getConnectionId( void *module )
 {
-#define MAXID       0xffffffff
     static uint32_t lastconnection_id = 0;      // last assigned connection id, incremented with every new connection
-    static uint32_t last_free_id = MAXID;       // all ids up to this one are available
-    int             loop;
-    int             entries;
-    uint32_t        range;
-    uint32_t        *sorted;
     
-    /*
-    // if next id has not been used yet, immediately return it
-    if( rollover == FALSE ) {
-        if( ++lastconnection_id != 0 ) {
-            return( lastconnection_id );
+    // after a roll-over (2^32 connections), skip ids still in use
+    // (until 2.0.13 this went through broken *GetUsedIds() helpers that wrote through a wrong pointer)
+    do {
+        if( ++lastconnection_id == 0 ) {
+            lastconnection_id = 1;              // 0 = no connection
         }
-        rollover = TRUE;
-        last_free_id = 0;
-    }
-    */
-    
-    // return ids up to last free one
-    if( lastconnection_id < last_free_id ) {
-        return( ++lastconnection_id );
-    }
-    
-    // determine next first & last free ids
-    // connection 0 is reserved for eibnetmux'c client connection to upstream server
-    // first, create a sorted list of used ids greater than the last free one
-    entries = 0;
-    sorted = NULL;
-    entries = socketGetUsedIds( module, &sorted, 0 );
-    entries = eibGetUsedIds( module, &sorted, entries );
-    entries = eibdGetUsedIds( module, &sorted, entries );
-    if( entries == 0 ) {
-        if( sorted != NULL ) free( sorted );
-        lastconnection_id = 1;
-        last_free_id = MAXID;
-        return( lastconnection_id );
-    }
-    qsort( sorted, entries, sizeof( uint32_t ), _numsort );
-    
-    // find biggest consecutive block of free ids
-    lastconnection_id = 0;
-    range = sorted[0] - lastconnection_id;
-    for( loop = 1; loop < entries; loop++ ) {
-        if( sorted[loop] - sorted[loop -1] > range ) {
-            range = sorted[loop] - sorted[loop -1];
-            lastconnection_id = sorted[loop -1];
-        }
-    }
-    if( MAXID - sorted[entries -1] > range ) {
-        range = MAXID - sorted[entries -1];
-        lastconnection_id = sorted[entries -1];
-        last_free_id = MAXID;
-    } else {
-        last_free_id = lastconnection_id + range -1;
-    }
-    
-    free( sorted );
-    
-    return( ++lastconnection_id );
+    } while( socketIdInUse( lastconnection_id ) || eibIdInUse( lastconnection_id ) || eibdIdInUse( lastconnection_id ));
+    return( lastconnection_id );
 }
 
 
