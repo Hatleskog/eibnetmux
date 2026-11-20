@@ -64,7 +64,8 @@ The complete list is defined in section
 
 .TP
 .B \-l, \-\-log_level <level>
-Set the log level. Please refer to section
+Set the log level, a bitmask of the levels to log (default 0: nothing).
+Please refer to section
 .B LOGGING
 for possible values.
 
@@ -75,8 +76,14 @@ Define where log information is sent to. See section
 for possible values.
 
 .TP
-.B \-r, \-\-ring_size <kilobytes>
-Set size of debug ring log buffer.
+.B \-r, \-\-ring_level <level>
+Set the levels (bitmask as for
+.BR \-\-log_level )
+that are logged to the ring buffer. Default: 128 (debug).
+
+.TP
+.B \-R, \-\-ring_size <kilobytes>
+Set size of debug ring log buffer (default 32).
 Debug messages are sent to this ring log which is kept in memory.
 It is only dumped out to the to standard log file when the
 program terminates and upon receiption of \fISIGUSR2\fP.
@@ -137,7 +144,17 @@ must be a numeric IP address (format aaa.bbb.ccc.ddd).
 Print a summary of command line arguments.
 
 .SH LOGGING
-The log level is defined by adding the following values:
+The log level is a bitmask, defined by adding the following values.
+Each value enables exactly one level, not that level and everything more severe:
+.B 4
+logs warnings only, but no errors, critical or fatal messages.
+Recommended for normal operation:
+.B 60
+(warning + error + critical + fatal);
+.B 61
+also logs info messages such as client connections;
+.B 767
+(levels 1 to 128 plus 512, trace server) for debugging.
 .RS
 .PD 0
 .TP
@@ -181,7 +198,7 @@ trace eibnetmux socket server requests/responses
 trace EIBD requests/responses
 .TP
 .B 4096
-admin
+memory (only when built with \-\-enable\-memory)
 .PD
 .RE
 
@@ -203,6 +220,9 @@ Dump all log messages, including timestamps, to the named file.
 Send all log messages to the syslog service. Please refer to
 .BR syslog (3)
 for a definition of possible facilities.
+.TP
+.B stderr
+Write all log messages to standard error, e.g. to the systemd journal.
 .PD
 .RE
 

@@ -35,9 +35,11 @@
  *                                                                      default: 5
  * 
  * <logging>
- * -l --log_level=level                 set log level                   default: none
+ * -l --log_level=level                 set log level (bitmask)         default: none
  *                                      (info, verbose, warning, error, critical, fatal, user, debug,
  *                                       trace client, trace server, trace socketserver, trace eibd, memory)
+ *                                      each bit enables one level only: 4 = warnings, but no errors;
+ *                                      60 = warning, error, critical and fatal
  * -L --log_dest=(udp: | syslog: | file:)parameter | stderr             default: -
  *                                      set log destination (protocol, host:port, filename)
  * -r --ring_level=level                set levels logged to ring buffer default: 128
@@ -192,6 +194,8 @@ void Usage( char *progname )
                      "                                       (0=none, 1=info, 2=verbose, 4=warning, 8=error, 16=critical)\n"
                      "                                       (32=fatal 64=user 128=debug 256=trace client 512=trace server)\n"
                      "                                       (1024=trace socketserver 2048=trace EIBD 4096=memory)\n"
+                     "                                       bitmask: add the values of the levels wanted, e.g.\n"
+                     "                                       60=warning..fatal, 61=also info, 767=debugging\n"
                      "  -L --log_dest=udp:host:port          send log to udp receiver host @ port\n"
                      "  -L --log_dest=file:filename          write log to file\n"
                      "  -L --log_dest=syslog:facility        send log to syslog using facility\n"

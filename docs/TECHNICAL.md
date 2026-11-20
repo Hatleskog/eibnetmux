@@ -181,8 +181,8 @@ Item numbers are referenced in CHANGES.md.
       still dropped with a positive L_DATA_CON, as in 2.0.9.
     * The owner is released after 6 s without traffic in either direction (`CLOCK_MONOTONIC`, ms).
     * The owner table grows as needed (16, 32, 64, ... entries); it never holds more than one entry per device.
-    * Rejected and dropped connection-oriented frames are logged as warnings (level 4, so they show up in the
-      journal): `Transport connection: connection N: T_Connect to D rejected with T_Disconnect - device busy with
+    * Rejected and dropped connection-oriented frames are logged as warnings (level value 4, included in the
+      recommended `--log_level=60`): `Transport connection: connection N: T_Connect to D rejected with T_Disconnect - device busy with
       connection M`, `... dropped - transport connection belongs to connection M`, `... to the tunnel address ...
       dropped`. At most 10 per 60 s; the next warning after that window is preceded by `N further
       rejected/dropped frames not logged in the last 60 s`.

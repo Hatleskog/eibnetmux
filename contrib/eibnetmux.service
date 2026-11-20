@@ -12,9 +12,9 @@ After=network-online.target
 [Service]
 Type=simple
 # log to the journal (journalctl -u eibnetmux):
-ExecStart=/usr/local/bin/eibnetmux -s -t --log_level=4 --log_dest=syslog:daemon 192.168.1.10
+ExecStart=/usr/local/bin/eibnetmux -s -t --log_level=60 --log_dest=syslog:daemon 192.168.1.10
 # alternative: log to a file (see eibnetmux.logrotate):
-#ExecStart=/usr/local/bin/eibnetmux -s -t --log_level=4 --log_dest=file:/var/log/eibnetmux.log 192.168.1.10
+#ExecStart=/usr/local/bin/eibnetmux -s -t --log_level=60 --log_dest=file:/var/log/eibnetmux.log 192.168.1.10
 # strict KNXnet/IP frame order is always on since 2.0.11; -X (--strict_eibnet) was removed and must not be passed
 # SIGINT = eibnetmux's clean shutdown: it disconnects the KNX tunnel (SIGTERM works as well)
 KillSignal=SIGINT

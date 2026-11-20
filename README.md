@@ -65,15 +65,48 @@ The fork has been built and run on Debian 12 and 13 (x86_64; arm64 under emulati
 ## Running
 
 ```bash
-eibnetmux -s -t --log_level=4 --log_dest=stderr 192.168.1.10
+eibnetmux -s -t --log_level=60 --log_dest=stderr 192.168.1.10
 ```
 
 `192.168.1.10` is the address of the KNX IP interface (optionally `host:port`; the default port is 3671).
 `-s` starts the KNXnet/IP server on UDP 3671 and `-t` the TCP server on port 4390. Both listen on all
 interfaces unless an address is given, for example `--eib_server=192.168.1.20:3671` or
-`--tcp_server=127.0.0.1:4390` (optional arguments must be attached with `=`). `--log_level=4` logs warnings
-only; use 31 to see connections and 255 or higher for debugging. `eibnetmux -h` lists all options; see also
+`--tcp_server=127.0.0.1:4390` (optional arguments must be attached with `=`). `--log_level=60` logs warnings,
+errors, critical and fatal messages (see [Logging](#logging)). `eibnetmux -h` lists all options; see also
 `man eibnetmux`.
+
+### Logging
+
+`-l` / `--log_level=N` sets what is logged, and `-L` / `--log_dest=...` sets where it goes. The level is a
+**bitmask**: add up the values of the levels you want. Each value enables exactly one level, not "this level and
+everything more severe". `--log_level=4` logs warnings only, but no errors, critical or fatal messages. The
+default is 0 (nothing).
+
+| Value | Level |
+|---:|---|
+| 1 | info (for example client connections) |
+| 2 | verbose |
+| 4 | warning |
+| 8 | error |
+| 16 | critical |
+| 32 | fatal |
+| 64 | user |
+| 128 | debug |
+| 256 | trace EIBnet/IP client (tunnel to the KNX interface) |
+| 512 | trace EIBnet/IP server |
+| 1024 | trace socket server |
+| 2048 | trace EIBD server |
+| 4096 | memory (only when built with `--enable-memory`) |
+
+Useful values:
+- `60` = 4 + 8 + 16 + 32: warnings and everything more severe. Recommended for normal operation.
+- `61` = 60 + 1: also info messages, such as clients connecting and disconnecting.
+- `767` = 1 to 128 + 512: debugging, including the EIBnet/IP server trace. This is very verbose.
+
+Destinations: `--log_dest=stderr` (for example the systemd journal), `--log_dest=syslog:daemon`,
+`--log_dest=file:/var/log/eibnetmux.log` or `--log_dest=udp:host:port`. The default is
+`file:/var/log/eibnetmux.log`. `--ring_level` and `--ring_size` control an in-memory ring buffer (debug messages
+by default) that is written to the log on `SIGUSR2` and at shutdown.
 
 ### systemd
 
